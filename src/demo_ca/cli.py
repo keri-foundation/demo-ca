@@ -80,7 +80,7 @@ def _crl(a) -> None:
     issuer = _issuer(a)
     issued = crl.issue(
         issuer=issuer, this_update=this_update, number=a.number,
-        revoked=[(serial, this_update) for serial in a.revoke],
+        revoked=[(_serial(text), this_update) for text in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
     _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
     pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
@@ -182,6 +182,13 @@ def _moment(text: str | None, field: str) -> datetime.datetime:
     return moment
 
 
+def _serial(text: str) -> int:
+    try:
+        return int(text, 0)
+    except ValueError:
+        raise errors.MALFORMED_SERIAL(text=text) from None
+
+
 def _days(days: int | None, default: datetime.timedelta) -> datetime.timedelta:
     return default if days is None else datetime.timedelta(days=days)
 
@@ -229,7 +236,7 @@ def _parser() -> argparse.ArgumentParser:
     revocations.add_argument("--root-cert", required=True)
     revocations.add_argument("--number", type=int, required=True,
                              help="the CRL number; each published CRL takes the next")
-    revocations.add_argument("--revoke", action="append", default=[], type=lambda s: int(s, 0),
+    revocations.add_argument("--revoke", action="append", default=[],
                              help="a serial to list as revoked (hex with 0x, or decimal)")
     revocations.add_argument("--this-update", help="ISO 8601 with an offset; default now")
     revocations.add_argument("--days", type=int, default=7, help="until nextUpdate; default 7")

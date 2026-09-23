@@ -220,3 +220,10 @@ OUTPUT_UNWRITABLE = ErrorCode(
     args=("path", "cause"),
     hint="Check that its directory exists and is writable. Nothing else was written.",
 )
+
+MALFORMED_SERIAL = ErrorCode(
+    "e.input.format.ca.serial.f",
+    "That is not a serial number.",
+    detail="{text!r} is neither a decimal integer nor a 0x-prefixed hexadecimal one.",
+    args=("text",),
+)

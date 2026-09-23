@@ -317,3 +317,24 @@ def test_crl_out_refuses_a_crl_from_another_root_with_the_same_name(capsys, env)
                        "--number", 2, "--this-update", NB, "--out", env / "x.crl")
     assert code == 2 and errors.OUTPUT_EXISTS.code in err
     assert (env / "x.crl").read_bytes() == before
+
+
+@pytest.mark.parametrize("serial", ["twelve", "0xzz", ""])
+def test_a_non_numeric_revoke_is_a_coded_refusal(capsys, env, serial):
+    """Copilot on #1: argparse refused it with a usage message and no error code."""
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--revoke", serial, "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 2 and errors.MALFORMED_SERIAL.code in err
+    assert not (env / "x.crl").exists()
+
+
+def test_revoke_accepts_hex_and_decimal(capsys, env):
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--revoke", "0x1f", "--revoke", "31",
+                       "--revoke", "32", "--this-update", NB, "--out", env / "x.crl")
+    assert code == 0, err
+    issued = x509.load_pem_x509_crl((env / "x.crl").read_bytes())
+    assert sorted(r.serial_number for r in issued) == [31, 31, 32]
