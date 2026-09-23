@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import pathlib
 import stat
@@ -67,11 +66,15 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
         with os.fdopen(descriptor, "wb") as out:
             out.write(pem)
     except OSError as cause:
-        # Removing the partial file is best effort; if that fails too, the coded error below is
-        # still the one the caller needs to see.
-        with contextlib.suppress(OSError):
+        # Removing the partial file is best effort. If that fails too, the coded error is still
+        # the one raised, and it says a partial file was left behind.
+        reason = cause.strerror
+        try:
             resolved.unlink()
-        raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=cause.strerror) from None
+        except OSError as leftover:
+            reason = (f"{reason}, and the partial file could not be removed "
+                      f"({leftover.strerror})")
+        raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=reason) from None
     return resolved
 
 

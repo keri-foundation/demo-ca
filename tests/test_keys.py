@@ -231,5 +231,8 @@ def test_a_failing_cleanup_does_not_mask_the_coded_error(outside, monkeypatch, r
 
     monkeypatch.setattr(keys.os, "fdopen", Full)
     monkeypatch.setattr(keys.pathlib.Path, "unlink", refuse)
-    with raises_code(errors.OUTPUT_UNWRITABLE):
+    with raises_code(errors.OUTPUT_UNWRITABLE) as caught:
         keys.save(keys.generate(), outside / "k", PASS)
+    assert (outside / "k").exists(), "the partial file is left, and the error says so"
+    assert "could not be removed" in str(caught.value)
+    assert "Permission denied" in str(caught.value)
