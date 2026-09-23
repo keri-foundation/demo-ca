@@ -166,3 +166,46 @@ def test_owner_read_only_is_accepted(outside):
     keys.save(keys.generate(), path, PASS)
     path.chmod(0o400)
     assert isinstance(keys.load(path, PASS), ec.EllipticCurvePrivateKey)
+
+
+def test_a_key_path_under_a_file_is_a_coded_refusal(outside, raises_code):
+    """Copilot on #1: mkdir, open and write failures escaped as bare OSErrors."""
+    (outside / "afile").write_text("x")
+    with raises_code(errors.OUTPUT_UNWRITABLE):
+        keys.save(keys.generate(), outside / "afile" / "sub" / "k", PASS)
+
+
+def test_an_unwritable_key_directory_is_a_coded_refusal(outside, raises_code):
+    locked = outside / "locked"
+    locked.mkdir(mode=0o500)
+    try:
+        with raises_code(errors.OUTPUT_UNWRITABLE):
+            keys.save(keys.generate(), locked / "k", PASS)
+    finally:
+        locked.chmod(0o700)
+
+
+def test_a_failed_write_leaves_no_partial_key(outside, monkeypatch, raises_code):
+    class Full:
+        def __init__(self, descriptor, mode):
+            os.close(descriptor)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, data):
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(keys.os, "fdopen", Full)
+    with raises_code(errors.OUTPUT_UNWRITABLE):
+        keys.save(keys.generate(), outside / "k", PASS)
+    assert not (outside / "k").exists()
+
+
+def test_a_key_whose_parent_is_a_file_is_a_coded_refusal(outside, raises_code):
+    (outside / "afile").write_text("x")
+    with raises_code(errors.OUTPUT_UNWRITABLE):
+        keys.save(keys.generate(), outside / "afile" / "k", PASS)

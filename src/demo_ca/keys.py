@@ -52,13 +52,22 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
         raise errors.WEAK_PASSPHRASE(length=len(passphrase), minimum=MINIMUM_PASSPHRASE)
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                             serialization.BestAvailableEncryption(passphrase))
-    resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
+        resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         descriptor = os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise errors.KEY_EXISTS(path=str(resolved)) from None
-    with os.fdopen(descriptor, "wb") as out:
-        out.write(pem)
+        if resolved.exists():
+            raise errors.KEY_EXISTS(path=str(resolved)) from None
+        raise errors.OUTPUT_UNWRITABLE(path=str(resolved),
+                                       cause="its parent is not a directory") from None
+    except OSError as cause:
+        raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=cause.strerror) from None
+    try:
+        with os.fdopen(descriptor, "wb") as out:
+            out.write(pem)
+    except OSError as cause:
+        resolved.unlink()
+        raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=cause.strerror) from None
     return resolved
 
 
