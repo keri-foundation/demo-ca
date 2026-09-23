@@ -442,3 +442,61 @@ def test_a_certificate_without_ca_extensions_is_not_an_issuer(aid_key, raises_co
     with raises_code(errors.WRONG_ISSUER):
         profiles.document_signer(issuer=(bare, key), subject_key=aid_key.public_key(),
                                  not_before=T0)
+
+
+def _impostor(*, subject_key, issuer_cert, issuer_key, path_length, self_issued, crl,
+              key_cert_sign=True):
+    """A CA certificate advertising a root's CRL point without being that root (Copilot on #1)."""
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "impostor")])
+    return (x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject if self_issued else issuer_cert.subject)
+            .public_key(subject_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(T0).not_valid_after(T0 + 300 * DAY)
+            .add_extension(x509.KeyUsage(
+                digital_signature=False, content_commitment=False, key_encipherment=False,
+                data_encipherment=False, key_agreement=False, key_cert_sign=key_cert_sign,
+                crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=path_length), critical=True)
+            .add_extension(x509.CRLDistributionPoints([x509.DistributionPoint(
+                full_name=[x509.UniformResourceIdentifier(crl)], relative_name=None,
+                reasons=None, crl_issuer=None)]), critical=False)
+            .sign(subject_key if self_issued else issuer_key, hashes.SHA256()))
+
+
+@pytest.mark.parametrize("path_length,self_issued,key_cert_sign", [
+    (None, True, True),    # a CA with no path limit
+    (1, True, True),       # a CA that may issue sub-CAs
+    (0, False, True),      # a subordinate, issued by the real root
+    (0, True, False),      # a CA that may not sign certificates
+])
+def test_an_impostor_root_is_not_an_issuer(iaca, aid_key, path_length, self_issued,
+                                           key_cert_sign, raises_code):
+    key = ec.generate_private_key(ec.SECP256R1())
+    impostor = _impostor(subject_key=key, issuer_cert=iaca[0], issuer_key=iaca[1],
+                         path_length=path_length, self_issued=self_issued,
+                         crl=profiles.IACA_CRL, key_cert_sign=key_cert_sign)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(impostor, key), subject_key=aid_key.public_key(),
+                                 not_before=T0)
+
+
+def test_a_self_issued_root_whose_signature_does_not_verify_is_not_an_issuer(
+        iaca, aid_key, raises_code):
+    """Self-issued by name but signed by another key: a forged root."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    forged = _impostor(subject_key=key, issuer_cert=iaca[0], issuer_key=iaca[1],
+                       path_length=0, self_issued=True, crl=profiles.IACA_CRL)
+    # Re-sign under a stranger's key while keeping subject == issuer.
+    stranger = ec.generate_private_key(ec.SECP256R1())
+    builder = (x509.CertificateBuilder().subject_name(forged.subject).issuer_name(forged.issuer)
+               .public_key(key.public_key()).serial_number(forged.serial_number)
+               .not_valid_before(forged.not_valid_before_utc)
+               .not_valid_after(forged.not_valid_after_utc))
+    for extension in forged.extensions:
+        builder = builder.add_extension(extension.value, critical=extension.critical)
+    forged = builder.sign(stranger, hashes.SHA256())
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(forged, key), subject_key=aid_key.public_key(),
+                                 not_before=T0)

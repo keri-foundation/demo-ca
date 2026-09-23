@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
@@ -256,13 +257,27 @@ def _demand_issuer(issuer, *, crl: str, profile: str, wanted: str):
 
 
 def _is_root_for(cert: x509.Certificate, crl: str) -> bool:
+    """Whether ``cert`` is a root of this CA's own profile, pointing at ``crl``.
+
+    The CRL point alone names which root; the rest proves it is one. Self-issued and verifying
+    under its own key, CA with pathLen 0 so it cannot have issued a sub-CA, and allowed to sign
+    certificates and CRLs. A subordinate CA or a lookalike carrying the same URL fails one of these.
+    """
     try:
-        ca = cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+        constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+        usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
         points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
     except x509.ExtensionNotFound:
         return False
     urls = [name.value for point in points for name in point.full_name or ()]
-    return ca and urls == [crl]
+    if not (constraints.ca and constraints.path_length == 0 and usage.key_cert_sign
+            and usage.crl_sign and urls == [crl] and cert.subject == cert.issuer):
+        return False
+    try:
+        cert.verify_directly_issued_by(cert)
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+    return True
 
 
 def demand_inside(issuer_cert: x509.Certificate, start: datetime.datetime,
