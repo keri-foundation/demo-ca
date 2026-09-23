@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import os
 import subprocess
 
 import pytest
@@ -411,3 +412,71 @@ def test_a_published_crl_is_world_readable(capsys, env):
                        "--out", env / "x.crl")
     assert code == 0, err
     assert stat.S_IMODE((env / "x.crl").stat().st_mode) == 0o644
+
+
+def _crl_args(env, number=1):
+    return ["crl", "--root-key", env / "iaca.key", "--root-cert", env / "iaca.pem",
+            "--number", number, "--this-update", NB, "--out", env / "x.crl"]
+
+
+def test_a_crl_is_fsynced_then_renamed_then_its_directory_fsynced(capsys, env, monkeypatch):
+    """Codex on #1: publication was not crash-durable. The file is 0600 until complete."""
+    import stat
+
+    make_root(capsys, env, "iaca")
+    events = []
+    real_fsync, real_replace = cli.os.fsync, cli.os.replace
+
+    def fsync(descriptor):
+        mode = os.fstat(descriptor).st_mode
+        events.append("fsync-dir" if stat.S_ISDIR(mode) else f"fsync-file-{stat.S_IMODE(mode):o}")
+        real_fsync(descriptor)
+
+    def replace(source, target):
+        events.append(f"replace-{stat.S_IMODE(os.stat(source).st_mode):o}")
+        real_replace(source, target)
+
+    monkeypatch.setattr(cli.os, "fsync", fsync)
+    monkeypatch.setattr(cli.os, "replace", replace)
+    code, _, err = run(capsys, *_crl_args(env))
+    assert code == 0, err
+    assert events == ["fsync-file-600", "replace-644", "fsync-dir"]
+
+
+def test_a_failing_fdopen_closes_the_descriptor_and_leaves_nothing(capsys, env, monkeypatch):
+    """Codex on #1: a failure before the file object owned the descriptor leaked it."""
+    make_root(capsys, env, "iaca")
+    opened = []
+    real_mkstemp = cli.tempfile.mkstemp
+
+    def mkstemp(**kwargs):
+        descriptor, path = real_mkstemp(**kwargs)
+        opened.append(descriptor)
+        return descriptor, path
+
+    def refuse(descriptor, mode):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(cli.tempfile, "mkstemp", mkstemp)
+    monkeypatch.setattr(cli.os, "fdopen", refuse)
+    code, _, err = run(capsys, *_crl_args(env))
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+    assert sorted(p.name for p in env.iterdir()) == ["iaca.key", "iaca.pem"]
+
+
+def test_a_failing_directory_fsync_is_a_coded_refusal(capsys, env, monkeypatch):
+    import stat
+
+    make_root(capsys, env, "iaca")
+    real_fsync = cli.os.fsync
+
+    def fsync(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(5, "Input/output error")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(cli.os, "fsync", fsync)
+    code, _, err = run(capsys, *_crl_args(env))
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err

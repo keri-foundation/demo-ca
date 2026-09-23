@@ -101,19 +101,35 @@ def _publish(cert: x509.Certificate, out: pathlib.Path, a) -> None:
 
 
 def _replace_atomically(out: pathlib.Path, data: bytes) -> None:
-    """Write ``data`` to a temporary file beside ``out`` and rename it over ``out`` only once
-    complete, so a failure mid-write leaves any existing CRL intact and no partial file behind.
-    A CRL is public, so it is published 0644."""
+    """Publish ``data`` at ``out`` so that a crash or failure leaves the old CRL or the new one,
+    never a mix and never a partial file.
+
+    The data goes to a 0600 temporary file beside ``out``, which is fsynced, made 0644 (a CRL is
+    public) only once complete, renamed over ``out``, and then the directory is fsynced so the
+    rename itself survives a crash. The descriptor is closed on every path.
+    """
     try:
         descriptor, temporary = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.",
                                                  suffix=".tmp")
     except OSError as cause:
         raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
     try:
-        os.fchmod(descriptor, 0o644)
-        with os.fdopen(descriptor, "wb") as handle:
+        try:
+            handle = os.fdopen(descriptor, "wb")
+        except OSError:
+            os.close(descriptor)
+            raise
+        with handle:
             handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o644)
         os.replace(temporary, out)
+        directory = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except OSError as cause:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
