@@ -10,12 +10,14 @@ The root-key passphrase comes from ``DEMO_CA_PASSPHRASE`` or, failing that, a pr
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import getpass
 import json
 import os
 import pathlib
 import sys
+import tempfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -83,10 +85,7 @@ def _crl(a) -> None:
         revoked=[(_serial(text), this_update) for text in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
     _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
-    try:
-        pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
-    except OSError as cause:
-        raise errors.OUTPUT_UNWRITABLE(path=str(a.out), cause=cause.strerror) from None
+    _replace_atomically(pathlib.Path(a.out), issued.public_bytes(serialization.Encoding.PEM))
     print(f"wrote {a.out}")
 
 
@@ -99,6 +98,26 @@ def _seal(a) -> None:
 def _publish(cert: x509.Certificate, out: pathlib.Path, a) -> None:
     _write(cert, out)
     _report(cert, out, a)
+
+
+def _replace_atomically(out: pathlib.Path, data: bytes) -> None:
+    """Write ``data`` to a temporary file beside ``out`` and rename it over ``out`` only once
+    complete, so a failure mid-write leaves any existing CRL intact and no partial file behind.
+    A CRL is public, so it is published 0644."""
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.",
+                                                 suffix=".tmp")
+    except OSError as cause:
+        raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
+    try:
+        os.fchmod(descriptor, 0o644)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(temporary, out)
+    except OSError as cause:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
 
 
 def _write(cert: x509.Certificate, out: pathlib.Path) -> None:

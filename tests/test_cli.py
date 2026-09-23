@@ -356,3 +356,58 @@ def test_a_directory_at_the_crl_output_is_a_coded_refusal(capsys, env):
                        env / "iaca.pem", "--number", 1, "--this-update", NB,
                        "--out", env / "adir")
     assert code == 2 and errors.OUTPUT_EXISTS.code in err
+
+
+class _FailingWrite:
+    """Stands in for os.fdopen: writes half the bytes, then the disk fills (Codex on #1)."""
+
+    def __init__(self, descriptor, mode):
+        self._file = open(descriptor, mode)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._file.close()
+        return False
+
+    def write(self, data):
+        self._file.write(data[: len(data) // 2])
+        raise OSError(28, "No space left on device")
+
+
+def test_a_failed_crl_write_leaves_the_existing_crl_intact(capsys, env, monkeypatch):
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 0, err
+    before = (env / "x.crl").read_bytes()
+    monkeypatch.setattr(cli.os, "fdopen", _FailingWrite)
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 2, "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+    assert (env / "x.crl").read_bytes() == before
+    assert sorted(p.name for p in env.iterdir()) == ["iaca.key", "iaca.pem", "x.crl"]
+
+
+def test_a_failed_new_crl_write_leaves_nothing(capsys, env, monkeypatch):
+    make_root(capsys, env, "iaca")
+    monkeypatch.setattr(cli.os, "fdopen", _FailingWrite)
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+    assert sorted(p.name for p in env.iterdir()) == ["iaca.key", "iaca.pem"]
+
+
+def test_a_published_crl_is_world_readable(capsys, env):
+    import stat
+
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 0, err
+    assert stat.S_IMODE((env / "x.crl").stat().st_mode) == 0o644
