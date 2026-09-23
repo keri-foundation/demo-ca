@@ -186,3 +186,12 @@ MALFORMED_TIME = ErrorCode(
     args=("field", "text"),
     hint="Write it with an offset, such as 2026-10-01T00:00:00+00:00.",
 )
+
+PATHS_COLLIDE = ErrorCode(
+    "e.input.multi.ca.paths.f",
+    "The key and the certificate would be written to the same file.",
+    detail="--key and --out both resolve to {path}.",
+    args=("path",),
+    hint="The key would be written first and the certificate would then fail on it, leaving a "
+         "private key where a public certificate was meant to be.",
+)

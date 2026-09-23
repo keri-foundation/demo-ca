@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _root(a) -> None:
     out = _fresh(a.out)
+    if pathlib.Path(a.key).expanduser().resolve() == out.expanduser().resolve():
+        raise errors.PATHS_COLLIDE(path=str(out.expanduser().resolve()))
     passphrase = _passphrase(confirm=True)
     key = keys.generate()
     make = profiles.iaca_root if a.kind == "iaca" else profiles.sdjwt_root

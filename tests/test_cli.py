@@ -237,3 +237,20 @@ def test_crl_out_refuses_to_replace_another_roots_crl(capsys, env):
                        "--out", env / "shared.crl")
     assert code == 2 and errors.OUTPUT_EXISTS.code in err
     assert (env / "shared.crl").read_bytes() == before
+
+
+def test_key_and_out_may_not_name_the_same_file(capsys, env):
+    """Copilot on #1: the key was written first, then the certificate write failed on it."""
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "same", "--out", env / "same",
+                       "--not-before", NB)
+    assert code == 2 and errors.PATHS_COLLIDE.code in err
+    assert not (env / "same").exists()
+
+
+def test_key_and_out_collide_through_a_symlinked_directory(capsys, env):
+    (env / "real").mkdir()
+    (env / "alias").symlink_to(env / "real")
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "real" / "x", "--out",
+                       env / "alias" / "x", "--not-before", NB)
+    assert code == 2 and errors.PATHS_COLLIDE.code in err
+    assert not (env / "real" / "x").exists()
