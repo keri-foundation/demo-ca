@@ -256,22 +256,42 @@ def _demand_issuer(issuer, *, crl: str, profile: str, wanted: str):
     return cert, key
 
 
-def _is_root_for(cert: x509.Certificate, crl: str) -> bool:
-    """Whether ``cert`` is a root of this CA's own profile, pointing at ``crl``.
+ROOT_PROFILES = {
+    IACA_CRL: (lambda: _name(COUNTRY, STATE, IACA_CN), frozenset({
+        x509.KeyUsage.oid, x509.BasicConstraints.oid, x509.SubjectKeyIdentifier.oid,
+        x509.CRLDistributionPoints.oid, x509.IssuerAlternativeName.oid})),
+    SDJWT_ROOT_CRL: (lambda: _name(COUNTRY, None, SDJWT_ROOT_CN), frozenset({
+        x509.KeyUsage.oid, x509.BasicConstraints.oid, x509.SubjectKeyIdentifier.oid,
+        x509.CRLDistributionPoints.oid})),
+}
+"""Per root, the subject it must carry and the exact extension set its profile issues."""
 
-    The CRL point alone names which root; the rest proves it is one. Self-issued and verifying
-    under its own key, CA with pathLen 0 so it cannot have issued a sub-CA, and allowed to sign
-    certificates and CRLs. A subordinate CA or a lookalike carrying the same URL fails one of these.
+ROOT_CRITICAL = frozenset({x509.KeyUsage.oid, x509.BasicConstraints.oid})
+
+
+def _is_root_for(cert: x509.Certificate, crl: str) -> bool:
+    """Whether ``cert`` is a root of this CA's own profile, the one pointing at ``crl``.
+
+    Checked against the profile rather than against the properties of roots in general: the exact
+    subject, the exact extension set and criticality, keyUsage exactly keyCertSign and cRLSign,
+    pathLen 0, the SKI of its own key, and a self-signature that verifies. Anything looser admits a
+    lookalike that later fails for a reason nobody would connect to the issuer (Copilot on #1).
     """
-    try:
-        constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
-        usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
-        points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
-    except x509.ExtensionNotFound:
+    subject, extensions = ROOT_PROFILES[crl]
+    present = {extension.oid for extension in cert.extensions}
+    critical = {extension.oid for extension in cert.extensions if extension.critical}
+    if cert.subject != subject() or cert.issuer != cert.subject:
         return False
+    if present != extensions or critical != ROOT_CRITICAL:
+        return False
+    constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+    usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
+    points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
+    ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
     urls = [name.value for point in points for name in point.full_name or ()]
-    if not (constraints.ca and constraints.path_length == 0 and usage.key_cert_sign
-            and usage.crl_sign and urls == [crl] and cert.subject == cert.issuer):
+    if not (constraints.ca and constraints.path_length == 0
+            and usage == _key_usage(signs_certificates=True) and urls == [crl]
+            and ski == x509.SubjectKeyIdentifier.from_public_key(cert.public_key())):
         return False
     try:
         cert.verify_directly_issued_by(cert)

@@ -500,3 +500,107 @@ def test_a_self_issued_root_whose_signature_does_not_verify_is_not_an_issuer(
     with raises_code(errors.WRONG_ISSUER):
         profiles.document_signer(issuer=(forged, key), subject_key=aid_key.public_key(),
                                  not_before=T0)
+
+
+def _root_shaped(*, key, subject, crl, extra=None, ian=True, digital_signature=False):
+    """Everything a real root has, so only the named difference can refuse it (Copilot on #1)."""
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+               .public_key(key.public_key()).serial_number(x509.random_serial_number())
+               .not_valid_before(T0).not_valid_after(T0 + 300 * DAY)
+               .add_extension(x509.KeyUsage(
+                   digital_signature=digital_signature, content_commitment=False,
+                   key_encipherment=False, data_encipherment=False, key_agreement=False,
+                   key_cert_sign=True, crl_sign=True, encipher_only=False, decipher_only=False),
+                   critical=True)
+               .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                              critical=False)
+               .add_extension(x509.CRLDistributionPoints([x509.DistributionPoint(
+                   full_name=[x509.UniformResourceIdentifier(crl)], relative_name=None,
+                   reasons=None, crl_issuer=None)]), critical=False))
+    if ian:
+        builder = builder.add_extension(x509.IssuerAlternativeName(
+            [x509.UniformResourceIdentifier(profiles.DEMO_BASE)]), critical=False)
+    if extra is not None:
+        builder = builder.add_extension(*extra)
+    return builder.sign(key, hashes.SHA256())
+
+
+def test_the_control_a_root_shaped_certificate_is_accepted(aid_key):
+    key = ec.generate_private_key(ec.SECP256R1())
+    good = _root_shaped(key=key, subject=profiles.iaca_root(key=key, not_before=T0).subject,
+                        crl=profiles.IACA_CRL)
+    profiles.document_signer(issuer=(good, key), subject_key=aid_key.public_key(), not_before=T0)
+
+
+@pytest.mark.parametrize("difference", [
+    "wrong subject", "missing state", "extra critical", "extra non-critical", "no IAN",
+    "digital signature",
+])
+def test_a_root_shaped_impostor_is_refused_as_wrong_issuer(aid_key, difference, raises_code):
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = profiles.iaca_root(key=key, not_before=T0).subject
+    options = {}
+    if difference == "wrong subject":
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "impostor")])
+    elif difference == "missing state":
+        subject = x509.Name([a for a in subject
+                             if a.oid != NameOID.STATE_OR_PROVINCE_NAME])
+    elif difference == "extra critical":
+        options["extra"] = (x509.PolicyConstraints(require_explicit_policy=0,
+                                                   inhibit_policy_mapping=None), True)
+    elif difference == "extra non-critical":
+        options["extra"] = (x509.PolicyConstraints(require_explicit_policy=0,
+                                                   inhibit_policy_mapping=None), False)
+    elif difference == "no IAN":
+        options["ian"] = False
+    else:
+        options["digital_signature"] = True
+    impostor = _root_shaped(key=key, subject=subject, crl=profiles.IACA_CRL, **options)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(impostor, key), subject_key=aid_key.public_key(),
+                                 not_before=T0)
+
+
+def test_an_sdjwt_root_shaped_like_an_iaca_is_refused(aid_key, raises_code):
+    """The SD-JWT root's profile has no IssuerAltName and no state; an IACA-shaped one is not it."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    impostor = _root_shaped(key=key, subject=profiles.sdjwt_root(key=key, not_before=T0).subject,
+                            crl=profiles.SDJWT_ROOT_CRL, ian=True)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.sdjwt_leaf(issuer=(impostor, key), subject_key=aid_key.public_key(),
+                            iss="https://trust.bakobo.com/demo/reissuer", not_before=T0)
+
+
+def test_a_root_whose_ski_is_not_its_key_is_refused(aid_key, raises_code):
+    key = ec.generate_private_key(ec.SECP256R1())
+    other = ec.generate_private_key(ec.SECP256R1())
+    subject = profiles.iaca_root(key=key, not_before=T0).subject
+    good = _root_shaped(key=key, subject=subject, crl=profiles.IACA_CRL)
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+               .public_key(key.public_key()).serial_number(good.serial_number)
+               .not_valid_before(T0).not_valid_after(T0 + 300 * DAY))
+    for extension in good.extensions:
+        value = extension.value
+        if isinstance(value, x509.SubjectKeyIdentifier):
+            value = x509.SubjectKeyIdentifier.from_public_key(other.public_key())
+        builder = builder.add_extension(value, critical=extension.critical)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(builder.sign(key, hashes.SHA256()), key),
+                                 subject_key=aid_key.public_key(), not_before=T0)
+
+
+def test_a_root_shaped_certificate_signed_by_another_key_is_refused(aid_key, raises_code):
+    """Right subject, right extensions, right SKI; the self-signature is a stranger's."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    good = _root_shaped(key=key, subject=profiles.iaca_root(key=key, not_before=T0).subject,
+                        crl=profiles.IACA_CRL)
+    builder = (x509.CertificateBuilder().subject_name(good.subject).issuer_name(good.issuer)
+               .public_key(key.public_key()).serial_number(good.serial_number)
+               .not_valid_before(T0).not_valid_after(T0 + 300 * DAY))
+    for extension in good.extensions:
+        builder = builder.add_extension(extension.value, critical=extension.critical)
+    forged = builder.sign(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256())
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(forged, key), subject_key=aid_key.public_key(),
+                                 not_before=T0)
