@@ -73,6 +73,7 @@ def test_unencrypted_key_is_refused_on_read(outside, raises_code):
     path.write_bytes(keys.generate().private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()))
+    path.chmod(0o600)
     with raises_code(errors.KEY_UNREADABLE):
         keys.load(path, PASS)
 
@@ -80,6 +81,7 @@ def test_unencrypted_key_is_refused_on_read(outside, raises_code):
 def test_garbage_is_refused_on_read(outside, raises_code):
     path = outside / "junk"
     path.write_bytes(b"not a key")
+    path.chmod(0o600)
     with raises_code(errors.KEY_UNREADABLE):
         keys.load(path, PASS)
 
@@ -89,6 +91,7 @@ def test_non_p256_key_is_refused_on_read(outside, raises_code):
     path.write_bytes(ec.generate_private_key(ec.SECP384R1()).private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.BestAvailableEncryption(PASS)))
+    path.chmod(0o600)
     with raises_code(errors.WRONG_CURVE):
         keys.load(path, PASS)
 
@@ -143,5 +146,23 @@ def test_encrypted_header_over_garbage_is_unreadable_not_a_wrong_passphrase(outs
     path = outside / "junk"
     path.write_bytes(b"-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n"
                      b"-----END ENCRYPTED PRIVATE KEY-----\n")
+    path.chmod(0o600)
     with raises_code(errors.KEY_UNREADABLE):
         keys.load(path, PASS)
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o644, 0o660, 0o620])
+def test_a_key_readable_by_anyone_else_is_refused(outside, mode, raises_code):
+    """Copilot on #1: a copied root key keeps whatever mode the copy gave it."""
+    path = outside / "k"
+    keys.save(keys.generate(), path, PASS)
+    path.chmod(mode)
+    with raises_code(errors.KEY_PERMISSIONS):
+        keys.load(path, PASS)
+
+
+def test_owner_read_only_is_accepted(outside):
+    path = outside / "k"
+    keys.save(keys.generate(), path, PASS)
+    path.chmod(0o400)
+    assert isinstance(keys.load(path, PASS), ec.EllipticCurvePrivateKey)

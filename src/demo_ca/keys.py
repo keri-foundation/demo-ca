@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import stat
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -62,12 +63,20 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
 
 
 def load(path, passphrase: bytes) -> ec.EllipticCurvePrivateKey:
-    """Read an encrypted root key, refusing an unencrypted one and anything that is not P-256."""
+    """Read an encrypted root key, refusing an unencrypted one and anything that is not P-256.
+
+    The file's mode is checked before a byte is read: a key anyone but its owner can read or write
+    is refused, since save() only ever writes 0600 and a wider mode means the file was copied or
+    changed by something else.
+    """
     resolved = _demand_outside_git(path)
     try:
-        pem = resolved.read_bytes()
+        mode = stat.S_IMODE(os.stat(resolved).st_mode)
     except FileNotFoundError:
         raise errors.KEY_MISSING(path=str(resolved)) from None
+    if mode & 0o077:
+        raise errors.KEY_PERMISSIONS(path=str(resolved), mode=oct(mode))
+    pem = resolved.read_bytes()
     if not pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"):
         raise errors.KEY_UNREADABLE(path=str(resolved), cause="it is not an encrypted PKCS#8 PEM")
     try:

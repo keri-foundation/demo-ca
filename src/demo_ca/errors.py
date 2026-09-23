@@ -203,3 +203,12 @@ SERIAL_OUT_OF_RANGE = ErrorCode(
     args=("serial",),
     hint="RFC 5280 §4.1.2.2: a serial is a positive integer of at most 20 octets.",
 )
+
+KEY_PERMISSIONS = ErrorCode(
+    "e.rule.ca.key.mode.f",
+    "That root key file can be read or written by someone other than its owner.",
+    detail="{path} has mode {mode}, which grants access beyond the owner.",
+    args=("path", "mode"),
+    hint="A copied key keeps whatever mode the copy gave it. chmod 600 it, after checking that "
+         "nobody else has read it in the meantime.",
+)
