@@ -76,9 +76,10 @@ def _leaf(a) -> None:
 
 
 def _crl(a) -> None:
+    this_update = _moment(a.this_update, "--this-update")
     issued = crl.issue(
-        issuer=_issuer(a), this_update=_moment(a.this_update, "--this-update"), number=a.number,
-        revoked=[(serial, _moment(a.this_update, "--this-update")) for serial in a.revoke],
+        issuer=_issuer(a), this_update=this_update, number=a.number,
+        revoked=[(serial, this_update) for serial in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
     _demand_replaceable_crl(pathlib.Path(a.out), issued.issuer)
     pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))

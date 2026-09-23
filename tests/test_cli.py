@@ -1,5 +1,6 @@
 """The command line: the whole demo CA from a shell, with keys outside any git tree."""
 
+import datetime
 import json
 import subprocess
 
@@ -279,3 +280,23 @@ def test_a_refused_key_leaves_no_certificate(capsys, env, tmp_path):
                        "--out", env / "iaca.pem", "--not-before", NB)
     assert code == 2 and errors.KEY_IN_GIT_TREE.code in err
     assert not (env / "iaca.pem").exists()
+
+
+def test_without_this_update_every_revocation_carries_the_crls_own_time(capsys, env,
+                                                                         monkeypatch):
+    """Copilot on #1: the clock was read once per revoked serial, so dates drifted past it."""
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c.pem",
+                       "--not-before", "2026-09-01T00:00:00+00:00")
+    assert code == 0, err
+    real, ticks = cli._moment, []
+
+    def drifting(text, field):
+        ticks.append(field)
+        return real(text, field) + datetime.timedelta(seconds=len(ticks))
+
+    monkeypatch.setattr(cli, "_moment", drifting)
+    code, _, err = run(capsys, "crl", "--root-key", env / "k", "--root-cert", env / "c.pem",
+                       "--number", 1, "--revoke", "5", "--revoke", "6", "--out", env / "x.crl")
+    assert code == 0, err
+    issued = x509.load_pem_x509_crl((env / "x.crl").read_bytes())
+    assert {r.revocation_date_utc for r in issued} == {issued.last_update_utc}
