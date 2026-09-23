@@ -1,0 +1,83 @@
+"""Root keys at rest: passphrase-encrypted PKCS#8, never inside a git working tree (this.i @bcuzqrrc)."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from . import errors
+
+MINIMUM_PASSPHRASE = 12
+
+
+def generate() -> ec.EllipticCurvePrivateKey:
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def git_tree_of(path) -> pathlib.Path | None:
+    """The git working tree containing ``path``, or ``None``.
+
+    Resolved first, so a symlink pointing into a repo counts as inside it. A ``.git`` that is a
+    file marks a linked worktree or a submodule, which is just as committable as a directory.
+    Checked by walking up rather than by asking git, so the answer does not depend on git being
+    installed or on the caller's environment variables.
+    """
+    here = pathlib.Path(path).expanduser().resolve()
+    for candidate in (here, *here.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _demand_outside_git(path) -> pathlib.Path:
+    resolved = pathlib.Path(path).expanduser().resolve()
+    tree = git_tree_of(resolved)
+    if tree is not None:
+        raise errors.KEY_IN_GIT_TREE(path=str(resolved), tree=str(tree))
+    return resolved
+
+
+def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Path:
+    """Write ``key`` encrypted under ``passphrase``, owner-read-write only, never overwriting.
+
+    The file is created with O_EXCL and mode 0600 in one call, so there is no moment at which it
+    exists with wider permissions or replaces something already there.
+    """
+    resolved = _demand_outside_git(path)
+    if len(passphrase) < MINIMUM_PASSPHRASE:
+        raise errors.WEAK_PASSPHRASE(length=len(passphrase), minimum=MINIMUM_PASSPHRASE)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.BestAvailableEncryption(passphrase))
+    resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        descriptor = os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise errors.KEY_EXISTS(path=str(resolved)) from None
+    with os.fdopen(descriptor, "wb") as out:
+        out.write(pem)
+    return resolved
+
+
+def load(path, passphrase: bytes) -> ec.EllipticCurvePrivateKey:
+    """Read an encrypted root key, refusing an unencrypted one and anything that is not P-256."""
+    resolved = _demand_outside_git(path)
+    try:
+        pem = resolved.read_bytes()
+    except FileNotFoundError:
+        raise errors.KEY_MISSING(path=str(resolved)) from None
+    if not pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"):
+        raise errors.KEY_UNREADABLE(path=str(resolved), cause="it is not an encrypted PKCS#8 PEM")
+    try:
+        key = serialization.load_pem_private_key(pem, password=passphrase)
+    except ValueError as cause:
+        # cryptography says "Incorrect password" for a failed decrypt and "Could not deserialize"
+        # for a structure it cannot parse; only the first means the passphrase was wrong.
+        if str(cause).startswith("Incorrect password"):
+            raise errors.WRONG_PASSPHRASE(path=str(resolved)) from None
+        raise errors.KEY_UNREADABLE(path=str(resolved), cause=str(cause)) from None
+    if not (isinstance(key, ec.EllipticCurvePrivateKey) and isinstance(key.curve, ec.SECP256R1)):
+        raise errors.WRONG_CURVE(role="root private", found=type(key).__name__)
+    return key

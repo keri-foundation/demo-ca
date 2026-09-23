@@ -1,0 +1,162 @@
+"""This repo's error registry.
+
+The grammar is Bakobo's: ``<sorter>.<descriptor>[.<sub>].<disposition>``, classified by what the
+obstacle was, with retryability in the trailing token. Full standard: ``dev/standards/error-codes.md``.
+
+Everything here is ``.f``. A key on the wrong curve does not change curve on a retry, and a
+certificate that would outlive its issuer goes on outliving it.
+
+Every leaf carries ``ca`` as its first sub-descriptor, which keeps these codes apart from
+arf-interop's, several of which name the same obstacle (a naive time, a wrong curve) in a
+different repo.
+"""
+
+from __future__ import annotations
+
+from bakobo.errors import BakoboError, ErrorCode
+
+__all__ = ["BakoboError"]
+
+# --- what a caller hands in ---
+
+WRONG_CURVE = ErrorCode(
+    "e.input.format.ca.key.curve.f",
+    "That key is not a P-256 key of the kind this needs.",
+    detail="Expected a P-256 {role} key, and got {found}.",
+    args=("role", "found"),
+    hint="Every key in this CA is P-256, because the EU crypto profile and ISO 18013-5 both allow "
+         "it and the reissuer AID's X.509 key is P-256 (plan D6). A subject key is a public key: "
+         "the CA never sees the reissuer's private key, which stays in heti's lockbox.",
+)
+
+NAIVE_TIME = ErrorCode(
+    "e.input.format.ca.time.naive.f",
+    "That timestamp carries no timezone, so I cannot tell what moment it names.",
+    detail="{field} has no tzinfo.",
+    args=("field",),
+    hint="Pass an aware datetime, such as datetime.now(datetime.UTC). A naive one would move every "
+         "validity window by the machine's offset.",
+)
+
+LIFETIME_OUT_OF_RANGE = ErrorCode(
+    "e.input.range.ca.lifetime.f",
+    "That lifetime is outside what this profile allows.",
+    detail="A {profile} lifetime of {lifetime} is outside the permitted range: it must be "
+           "positive and no more than {ceiling}.",
+    args=("profile", "lifetime", "ceiling"),
+    hint="The ceilings are ISO 18013-5 Annex B's for the IACA and document signer, and this repo's "
+         "own for the SD-JWT leaf (this.i @36bb2dvc).",
+)
+
+ISSUER_KEY_MISMATCH = ErrorCode(
+    "e.input.multi.ca.issuer-key.f",
+    "The issuer's private key does not belong to the issuer's certificate.",
+    detail="The key supplied for {issuer} is not the key that certificate certifies.",
+    args=("issuer",),
+    hint="A certificate signed with the wrong key names an issuer whose key cannot verify it, so "
+         "it would fail every chain check while looking correct.",
+)
+
+SUBJECT_KEY_UNREADABLE = ErrorCode(
+    "e.input.format.ca.subject-key.f",
+    "That file does not hold a PEM public key.",
+    detail="{path} does not read as a PEM SubjectPublicKeyInfo: {cause}.",
+    args=("path", "cause"),
+    hint="Export the reissuer AID's current P-256 key as a PEM public key.",
+)
+
+CERTIFICATE_UNREADABLE = ErrorCode(
+    "e.input.format.ca.certificate.f",
+    "That file does not hold a PEM certificate.",
+    detail="{path} does not read as a PEM certificate: {cause}.",
+    args=("path", "cause"),
+)
+
+# --- the rules this CA keeps ---
+
+WRONG_ISSUER = ErrorCode(
+    "e.rule.ca.issuer.profile.f",
+    "That certificate is not the root this profile is issued under.",
+    detail="A {profile} is issued only under the {wanted}, and {issuer} is not it.",
+    args=("profile", "wanted", "issuer"),
+    hint="Two roots, one per format, never shared (this.i @3z2hbjmz). An IACA issues document "
+         "signers only, and a leaf is never an issuer.",
+)
+
+ISS_OUT_OF_SCOPE = ErrorCode(
+    "e.rule.ca.iss.scope.f",
+    "That issuer identifier is outside the demo's namespace.",
+    detail="{iss} is not an https URL below {base}.",
+    args=("iss", "base"),
+    hint="Everything the summit mints lives under a /demo/ path, which is abandonable in a way a "
+         "hostname is not (R6, D1). The URL names a specific issuer, so it cannot be the base.",
+)
+
+OUTLIVES_ISSUER = ErrorCode(
+    "e.rule.ca.validity.outlives.f",
+    "That would reach outside its issuer's validity window.",
+    detail="It would run from {start} to {end}, and its issuer runs from {issuer_start} to "
+           "{issuer_end}.",
+    args=("start", "end", "issuer_start", "issuer_end"),
+    hint="Path validation fails anything outside its issuer's window, so the result would be "
+         "dead from the issuer's expiry while every field in it said otherwise (this.i @36bb2dvc).",
+)
+
+# --- root keys at rest ---
+
+KEY_IN_GIT_TREE = ErrorCode(
+    "e.rule.ca.key.git-tree.f",
+    "I will not keep a root key inside a git working tree.",
+    detail="{path} is inside the git working tree at {tree}.",
+    args=("path", "tree"),
+    hint="One `git add -A` would commit it, and a .gitignore protects only the repo that has one "
+         "(this.i @bcuzqrrc). Keep root keys somewhere like ~/.local/share/demo-ca/.",
+)
+
+KEY_EXISTS = ErrorCode(
+    "e.state.conflict.ca.key.exists.f",
+    "There is already a key at that path, and I will not overwrite it.",
+    detail="{path} already exists.",
+    args=("path",),
+    hint="Overwriting a root key orphans every certificate issued under it. Move the old one "
+         "first if replacing it is really what you want.",
+)
+
+KEY_MISSING = ErrorCode(
+    "e.state.missing.ca.key.f",
+    "There is no key at that path.",
+    detail="{path} does not exist.",
+    args=("path",),
+)
+
+KEY_UNREADABLE = ErrorCode(
+    "e.input.format.ca.key.pkcs8.f",
+    "That file is not an encrypted PKCS#8 private key.",
+    detail="{path} does not read as encrypted PKCS#8: {cause}.",
+    args=("path", "cause"),
+    hint="Root keys are stored only as passphrase-encrypted PKCS#8; an unencrypted key is refused "
+         "on read as well as on write.",
+)
+
+WRONG_PASSPHRASE = ErrorCode(
+    "e.id.invalid.ca.passphrase.f",
+    "That passphrase does not open the key.",
+    detail="The passphrase does not decrypt {path}.",
+    args=("path",),
+)
+
+WEAK_PASSPHRASE = ErrorCode(
+    "e.input.range.ca.passphrase.f",
+    "That passphrase is too short to protect a root key.",
+    detail="The passphrase is {length} characters, and the minimum is {minimum}.",
+    args=("length", "minimum"),
+)
+
+CRL_NUMBER_OUT_OF_RANGE = ErrorCode(
+    "e.input.range.ca.crl-number.f",
+    "A CRL number has to be a positive integer.",
+    detail="The CRL number {number} is not positive.",
+    args=("number",),
+    hint="RFC 5280 §5.2.3: CRL numbers increase monotonically, so each published CRL takes the "
+         "next one.",
+)

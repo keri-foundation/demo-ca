@@ -1,0 +1,147 @@
+"""Root keys at rest: encrypted PKCS#8, never in a git working tree (this.i @bcuzqrrc)."""
+
+import os
+import stat
+import subprocess
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from demo_ca import errors, keys
+
+PASS = b"correct horse battery staple"
+
+
+@pytest.fixture
+def outside(tmp_path):
+    """A directory known not to be inside any git working tree."""
+    d = tmp_path / "keys"
+    d.mkdir()
+    assert keys.git_tree_of(d) is None
+    return d
+
+
+def test_round_trip(outside):
+    key = keys.generate()
+    path = outside / "iaca.key"
+    keys.save(key, path, PASS)
+    loaded = keys.load(path, PASS)
+    assert loaded.private_numbers() == key.private_numbers()
+    assert isinstance(loaded.curve, ec.SECP256R1)
+
+
+def test_file_is_encrypted_pkcs8_and_owner_only(outside):
+    path = outside / "iaca.key"
+    keys.save(keys.generate(), path, PASS)
+    pem = path.read_bytes()
+    assert pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    with pytest.raises(TypeError):
+        serialization.load_pem_private_key(pem, password=None)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_refuses_to_overwrite(outside, raises_code):
+    path = outside / "iaca.key"
+    keys.save(keys.generate(), path, PASS)
+    before = path.read_bytes()
+    with raises_code(errors.KEY_EXISTS):
+        keys.save(keys.generate(), path, PASS)
+    assert path.read_bytes() == before
+
+
+def test_refuses_a_short_passphrase(outside, raises_code):
+    with raises_code(errors.WEAK_PASSPHRASE):
+        keys.save(keys.generate(), outside / "k", b"short")
+    assert not (outside / "k").exists()
+
+
+def test_wrong_passphrase(outside, raises_code):
+    path = outside / "k"
+    keys.save(keys.generate(), path, PASS)
+    with raises_code(errors.WRONG_PASSPHRASE):
+        keys.load(path, b"not the passphrase at all")
+
+
+def test_missing_key(outside, raises_code):
+    with raises_code(errors.KEY_MISSING):
+        keys.load(outside / "absent", PASS)
+
+
+def test_unencrypted_key_is_refused_on_read(outside, raises_code):
+    path = outside / "plain"
+    path.write_bytes(keys.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    with raises_code(errors.KEY_UNREADABLE):
+        keys.load(path, PASS)
+
+
+def test_garbage_is_refused_on_read(outside, raises_code):
+    path = outside / "junk"
+    path.write_bytes(b"not a key")
+    with raises_code(errors.KEY_UNREADABLE):
+        keys.load(path, PASS)
+
+
+def test_non_p256_key_is_refused_on_read(outside, raises_code):
+    path = outside / "p384"
+    path.write_bytes(ec.generate_private_key(ec.SECP384R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(PASS)))
+    with raises_code(errors.WRONG_CURVE):
+        keys.load(path, PASS)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "somerepo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    return root
+
+
+def test_refuses_to_save_inside_a_git_tree(repo, raises_code):
+    nested = repo / "secrets" / "deep"
+    nested.mkdir(parents=True)
+    with raises_code(errors.KEY_IN_GIT_TREE):
+        keys.save(keys.generate(), nested / "iaca.key", PASS)
+    assert not (nested / "iaca.key").exists()
+
+
+def test_refuses_a_directory_that_does_not_exist_yet_inside_a_git_tree(repo, raises_code):
+    with raises_code(errors.KEY_IN_GIT_TREE):
+        keys.save(keys.generate(), repo / "not" / "yet" / "iaca.key", PASS)
+
+
+def test_refuses_to_load_from_inside_a_git_tree(repo, outside, raises_code):
+    keys.save(keys.generate(), outside / "k", PASS)
+    (repo / "k").write_bytes((outside / "k").read_bytes())
+    with raises_code(errors.KEY_IN_GIT_TREE):
+        keys.load(repo / "k", PASS)
+
+
+def test_a_worktree_is_a_git_tree(repo, tmp_path, raises_code):
+    """A linked worktree carries .git as a file, not a directory, and is just as committable."""
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    tree = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(tree)], check=True)
+    assert (tree / ".git").is_file()
+    with raises_code(errors.KEY_IN_GIT_TREE):
+        keys.save(keys.generate(), tree / "k", PASS)
+
+
+def test_a_symlink_into_a_git_tree_is_followed(repo, outside, raises_code):
+    link = outside / "link"
+    link.symlink_to(repo)
+    with raises_code(errors.KEY_IN_GIT_TREE):
+        keys.save(keys.generate(), link / "k", PASS)
+
+
+def test_encrypted_header_over_garbage_is_unreadable_not_a_wrong_passphrase(outside, raises_code):
+    path = outside / "junk"
+    path.write_bytes(b"-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n"
+                     b"-----END ENCRYPTED PRIVATE KEY-----\n")
+    with raises_code(errors.KEY_UNREADABLE):
+        keys.load(path, PASS)
