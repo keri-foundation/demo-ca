@@ -604,3 +604,22 @@ def test_a_root_shaped_certificate_signed_by_another_key_is_refused(aid_key, rai
     with raises_code(errors.WRONG_ISSUER):
         profiles.document_signer(issuer=(forged, key), subject_key=aid_key.public_key(),
                                  not_before=T0)
+
+
+def test_an_iaca_whose_issuer_alt_name_is_not_the_demo_base_is_refused(aid_key, raises_code):
+    """Copilot on #1: IssuerAltName was checked for presence only."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    good = _root_shaped(key=key, subject=profiles.iaca_root(key=key, not_before=T0).subject,
+                        crl=profiles.IACA_CRL)
+    builder = (x509.CertificateBuilder().subject_name(good.subject).issuer_name(good.issuer)
+               .public_key(key.public_key()).serial_number(good.serial_number)
+               .not_valid_before(T0).not_valid_after(T0 + 300 * DAY))
+    for extension in good.extensions:
+        value = extension.value
+        if isinstance(value, x509.IssuerAlternativeName):
+            value = x509.IssuerAlternativeName(
+                [x509.UniformResourceIdentifier("https://evil.example/")])
+        builder = builder.add_extension(value, critical=extension.critical)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(builder.sign(key, hashes.SHA256()), key),
+                                 subject_key=aid_key.public_key(), not_before=T0)
