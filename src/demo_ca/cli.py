@@ -71,6 +71,7 @@ def _crl(a) -> None:
         issuer=_issuer(a), this_update=_moment(a.this_update, "--this-update"), number=a.number,
         revoked=[(serial, _moment(a.this_update, "--this-update")) for serial in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
+    _demand_replaceable_crl(pathlib.Path(a.out), issued.issuer)
     pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
     print(f"wrote {a.out}")
 
@@ -100,6 +101,22 @@ def _fresh(path) -> pathlib.Path:
     if out.exists():
         raise errors.OUTPUT_EXISTS(path=str(out))
     return out
+
+
+def _demand_replaceable_crl(out: pathlib.Path, issuer: x509.Name) -> None:
+    """A CRL is republished, so its file may be replaced, but only by a CRL from the same root.
+
+    Anything else at that path, a root key or a certificate most dangerously, is refused before a
+    byte is written.
+    """
+    if not out.exists():
+        return
+    try:
+        existing = x509.load_pem_x509_crl(out.read_bytes())
+    except ValueError:
+        raise errors.OUTPUT_EXISTS(path=str(out)) from None
+    if existing.issuer != issuer:
+        raise errors.OUTPUT_EXISTS(path=str(out))
 
 
 def _passphrase(*, confirm: bool = False) -> bytes:

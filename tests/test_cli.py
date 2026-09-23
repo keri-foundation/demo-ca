@@ -210,3 +210,30 @@ def test_malformed_time_is_a_coded_refusal(capsys, env):
     code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c",
                        "--not-before", "next tuesday")
     assert code == 2 and errors.MALFORMED_TIME.code in err
+
+
+def test_crl_out_refuses_to_replace_a_key_or_certificate(capsys, env):
+    """Copilot on #1: --out on crl truncated whatever was there, root keys included."""
+    make_root(capsys, env, "iaca")
+    for victim in ("iaca.key", "iaca.pem"):
+        before = (env / victim).read_bytes()
+        code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                           env / "iaca.pem", "--number", 1, "--this-update", NB,
+                           "--out", env / victim)
+        assert code == 2 and errors.OUTPUT_EXISTS.code in err
+        assert (env / victim).read_bytes() == before
+
+
+def test_crl_out_refuses_to_replace_another_roots_crl(capsys, env):
+    make_root(capsys, env, "iaca")
+    make_root(capsys, env, "sdjwt")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "shared.crl")
+    assert code == 0, err
+    before = (env / "shared.crl").read_bytes()
+    code, _, err = run(capsys, "crl", "--root-key", env / "sdjwt.key", "--root-cert",
+                       env / "sdjwt.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "shared.crl")
+    assert code == 2 and errors.OUTPUT_EXISTS.code in err
+    assert (env / "shared.crl").read_bytes() == before
