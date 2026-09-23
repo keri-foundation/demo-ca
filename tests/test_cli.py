@@ -300,3 +300,20 @@ def test_without_this_update_every_revocation_carries_the_crls_own_time(capsys, 
     assert code == 0, err
     issued = x509.load_pem_x509_crl((env / "x.crl").read_bytes())
     assert {r.revocation_date_utc for r in issued} == {issued.last_update_utc}
+
+
+def test_crl_out_refuses_a_crl_from_another_root_with_the_same_name(capsys, env):
+    """Copilot on #1: two IACA roots share a DN, so comparing the issuer name was not enough."""
+    for name in ("a", "b"):
+        code, _, err = run(capsys, "root", "iaca", "--key", env / f"{name}.key",
+                           "--out", env / f"{name}.pem", "--not-before", NB)
+        assert code == 0, err
+    assert cert_at(env / "a.pem").subject == cert_at(env / "b.pem").subject
+    code, _, err = run(capsys, "crl", "--root-key", env / "a.key", "--root-cert", env / "a.pem",
+                       "--number", 1, "--this-update", NB, "--out", env / "x.crl")
+    assert code == 0, err
+    before = (env / "x.crl").read_bytes()
+    code, _, err = run(capsys, "crl", "--root-key", env / "b.key", "--root-cert", env / "b.pem",
+                       "--number", 2, "--this-update", NB, "--out", env / "x.crl")
+    assert code == 2 and errors.OUTPUT_EXISTS.code in err
+    assert (env / "x.crl").read_bytes() == before

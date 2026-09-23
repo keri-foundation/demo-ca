@@ -77,11 +77,12 @@ def _leaf(a) -> None:
 
 def _crl(a) -> None:
     this_update = _moment(a.this_update, "--this-update")
+    issuer = _issuer(a)
     issued = crl.issue(
-        issuer=_issuer(a), this_update=this_update, number=a.number,
+        issuer=issuer, this_update=this_update, number=a.number,
         revoked=[(serial, this_update) for serial in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
-    _demand_replaceable_crl(pathlib.Path(a.out), issued.issuer)
+    _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
     pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
     print(f"wrote {a.out}")
 
@@ -124,8 +125,9 @@ def _fresh(path) -> pathlib.Path:
     return out
 
 
-def _demand_replaceable_crl(out: pathlib.Path, issuer: x509.Name) -> None:
-    """A CRL is republished, so its file may be replaced, but only by a CRL from the same root.
+def _demand_replaceable_crl(out: pathlib.Path, root: x509.Certificate) -> None:
+    """A CRL is republished, so its file may be replaced, but only by a CRL from the same root:
+    same issuer name and signed by the same key, since two roots of one profile share a name.
 
     Anything else at that path, a root key or a certificate most dangerously, is refused before a
     byte is written.
@@ -136,7 +138,7 @@ def _demand_replaceable_crl(out: pathlib.Path, issuer: x509.Name) -> None:
         existing = x509.load_pem_x509_crl(out.read_bytes())
     except ValueError:
         raise errors.OUTPUT_EXISTS(path=str(out)) from None
-    if existing.issuer != issuer:
+    if existing.issuer != root.subject or not existing.is_signature_valid(root.public_key()):
         raise errors.OUTPUT_EXISTS(path=str(out))
 
 
