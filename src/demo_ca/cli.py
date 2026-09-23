@@ -1,0 +1,203 @@
+"""``demo-ca``: the summit's two roots, their certificates and CRLs, from a shell.
+
+Every issuing command prints the new certificate's serial and its KERI seal, and, given the
+reissuer's lockbox and alias, the one command that anchors the seal (this.i @rvhv2gsf). Nothing is
+written until every check has passed, so a refusal leaves the disk as it was.
+
+The root-key passphrase comes from ``DEMO_CA_PASSPHRASE`` or, failing that, a prompt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import getpass
+import json
+import os
+import pathlib
+import sys
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from . import crl, errors, keys, profiles, seal
+
+PASSPHRASE_ENV = "DEMO_CA_PASSPHRASE"
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    try:
+        arguments.handler(arguments)
+    except errors.BakoboError as refusal:
+        print(f"demo-ca: {refusal.code}: {refusal}", file=sys.stderr)
+        return 2
+    return 0
+
+
+# --- commands ---
+
+def _root(a) -> None:
+    out = _fresh(a.out)
+    passphrase = _passphrase(confirm=True)
+    key = keys.generate()
+    make = profiles.iaca_root if a.kind == "iaca" else profiles.sdjwt_root
+    cert = make(key=key, not_before=_moment(a.not_before, "--not-before"),
+                lifetime=_days(a.days, profiles.ROOT_LIFETIME))
+    keys.save(key, a.key, passphrase)
+    _publish(cert, out, a)
+
+
+def _ds(a) -> None:
+    out = _fresh(a.out)
+    cert = profiles.document_signer(
+        issuer=_issuer(a), subject_key=_subject_key(a.subject_key),
+        not_before=_moment(a.not_before, "--not-before"),
+        lifetime=_days(a.days, profiles.DS_LIFETIME))
+    _publish(cert, out, a)
+
+
+def _leaf(a) -> None:
+    out = _fresh(a.out)
+    cert = profiles.sdjwt_leaf(
+        issuer=_issuer(a), subject_key=_subject_key(a.subject_key), iss=a.iss,
+        not_before=_moment(a.not_before, "--not-before"),
+        lifetime=_days(a.days, profiles.LEAF_LIFETIME))
+    _publish(cert, out, a)
+
+
+def _crl(a) -> None:
+    issued = crl.issue(
+        issuer=_issuer(a), this_update=_moment(a.this_update, "--this-update"), number=a.number,
+        revoked=[(serial, _moment(a.this_update, "--this-update")) for serial in a.revoke],
+        next_update_after=datetime.timedelta(days=a.days))
+    pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
+    print(f"wrote {a.out}")
+
+
+def _seal(a) -> None:
+    _announce(_certificate(a.cert), a)
+
+
+# --- reading and writing ---
+
+def _publish(cert: x509.Certificate, out: pathlib.Path, a) -> None:
+    with open(out, "xb") as handle:
+        handle.write(cert.public_bytes(serialization.Encoding.PEM))
+    print(f"wrote {out}")
+    print(f"serial {cert.serial_number:x}")
+    _announce(cert, a)
+
+
+def _announce(cert: x509.Certificate, a) -> None:
+    print("seal " + json.dumps(seal.seal(cert), separators=(",", ":")))
+    if a.lockbox and a.alias:
+        print("anchor " + seal.anchor_command(cert, lockbox=a.lockbox, alias=a.alias))
+
+
+def _fresh(path) -> pathlib.Path:
+    out = pathlib.Path(path)
+    if out.exists():
+        raise errors.OUTPUT_EXISTS(path=str(out))
+    return out
+
+
+def _passphrase(*, confirm: bool = False) -> bytes:
+    given = os.environ.get(PASSPHRASE_ENV)
+    if given is not None:
+        return given.encode()
+    first = getpass.getpass("Root key passphrase: ")
+    if confirm and getpass.getpass("Again, to confirm: ") != first:
+        raise errors.PASSPHRASE_MISMATCH()
+    return first.encode()
+
+
+def _issuer(a):
+    cert = _certificate(a.root_cert)
+    return cert, keys.load(a.root_key, _passphrase())
+
+
+def _certificate(path) -> x509.Certificate:
+    try:
+        return x509.load_pem_x509_certificate(pathlib.Path(path).read_bytes())
+    except (OSError, ValueError) as cause:
+        raise errors.CERTIFICATE_UNREADABLE(path=str(path), cause=str(cause)) from None
+
+
+def _subject_key(path):
+    try:
+        return serialization.load_pem_public_key(pathlib.Path(path).read_bytes())
+    except (OSError, ValueError) as cause:
+        raise errors.SUBJECT_KEY_UNREADABLE(path=str(path), cause=str(cause)) from None
+
+
+def _moment(text: str | None, field: str) -> datetime.datetime:
+    if text is None:
+        return datetime.datetime.now(datetime.UTC).replace(microsecond=0)
+    try:
+        moment = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        raise errors.MALFORMED_TIME(field=field, text=text) from None
+    profiles.demand_aware(moment, field)
+    return moment
+
+
+def _days(days: int | None, default: datetime.timedelta) -> datetime.timedelta:
+    return default if days is None else datetime.timedelta(days=days)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="demo-ca",
+        description="The SEDI Summit demo CA. Every name says DEMO; nothing here is for production.")
+    commands = parser.add_subparsers(required=True)
+
+    def anchoring(p):
+        p.add_argument("--lockbox", help="the reissuer's heti lockbox, to print the anchor command")
+        p.add_argument("--alias", help="the reissuer facet's alias in that lockbox")
+
+    def issuing(p, days_help):
+        p.add_argument("--root-key", required=True, help="the root's encrypted PKCS#8 key")
+        p.add_argument("--root-cert", required=True, help="the root's PEM certificate")
+        p.add_argument("--subject-key", required=True,
+                       help="the reissuer AID's P-256 public key, PEM")
+        p.add_argument("--out", required=True, help="where to write the PEM certificate")
+        p.add_argument("--not-before", help="ISO 8601 with an offset; default now")
+        p.add_argument("--days", type=int, help=days_help)
+        anchoring(p)
+
+    root = commands.add_parser("root", help="make a root: a new key and its self-signed certificate")
+    root.add_argument("kind", choices=["iaca", "sdjwt"])
+    root.add_argument("--key", required=True, help="where to write the encrypted key, outside git")
+    root.add_argument("--out", required=True, help="where to write the PEM certificate")
+    root.add_argument("--not-before", help="ISO 8601 with an offset; default now")
+    root.add_argument("--days", type=int, help="lifetime in days; default 365")
+    anchoring(root)
+    root.set_defaults(handler=_root)
+
+    ds = commands.add_parser("ds", help="issue an mDoc document signer under the IACA")
+    issuing(ds, "lifetime in days; default 30, at most 457")
+    ds.set_defaults(handler=_ds)
+
+    leaf = commands.add_parser("leaf", help="issue the SD-JWT VC issuer leaf under its root")
+    issuing(leaf, "lifetime in days; default 21, at most 90")
+    leaf.add_argument("--iss", required=True, help="the token's iss, carried as the SAN URI")
+    leaf.set_defaults(handler=_leaf)
+
+    revocations = commands.add_parser("crl", help="issue a CRL from either root")
+    revocations.add_argument("--root-key", required=True)
+    revocations.add_argument("--root-cert", required=True)
+    revocations.add_argument("--number", type=int, required=True,
+                             help="the CRL number; each published CRL takes the next")
+    revocations.add_argument("--revoke", action="append", default=[], type=lambda s: int(s, 0),
+                             help="a serial to list as revoked (hex with 0x, or decimal)")
+    revocations.add_argument("--this-update", help="ISO 8601 with an offset; default now")
+    revocations.add_argument("--days", type=int, default=7, help="until nextUpdate; default 7")
+    revocations.add_argument("--out", required=True, help="where to write the PEM CRL")
+    revocations.set_defaults(handler=_crl)
+
+    sealing = commands.add_parser("seal", help="print a certificate's KERI seal")
+    sealing.add_argument("cert")
+    anchoring(sealing)
+    sealing.set_defaults(handler=_seal)
+    return parser

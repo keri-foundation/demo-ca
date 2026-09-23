@@ -1,0 +1,212 @@
+"""The command line: the whole demo CA from a shell, with keys outside any git tree."""
+
+import json
+import subprocess
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from demo_ca import cli, errors, keys, seal
+
+PASS = "correct horse battery staple"
+NB = "2026-10-01T00:00:00+00:00"
+ISS = "https://trust.bakobo.com/demo/reissuer"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEMO_CA_PASSPHRASE", PASS)
+    home = tmp_path / "ca"
+    home.mkdir()
+    assert keys.git_tree_of(home) is None
+    return home
+
+
+@pytest.fixture
+def subject_pem(env):
+    path = env / "aid.pub.pem"
+    path.write_bytes(ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    return path
+
+
+def run(capsys, *argv):
+    code = cli.main([str(a) for a in argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def cert_at(path):
+    return x509.load_pem_x509_certificate(path.read_bytes())
+
+
+def seal_line(out):
+    [line] = [l for l in out.splitlines() if l.startswith("seal ")]
+    return json.loads(line.removeprefix("seal "))
+
+
+def make_root(capsys, env, kind):
+    code, out, err = run(capsys, "root", kind, "--key", env / f"{kind}.key",
+                         "--out", env / f"{kind}.pem", "--not-before", NB)
+    assert code == 0, err
+    return out
+
+
+def test_root_writes_an_encrypted_key_and_a_certificate_and_prints_its_seal(capsys, env):
+    out = make_root(capsys, env, "iaca")
+    cert = cert_at(env / "iaca.pem")
+    assert "DEMO IACA" in cert.subject.rfc4514_string()
+    assert (env / "iaca.key").read_bytes().startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY")
+    assert seal_line(out) == seal.seal(cert)
+    assert keys.load(env / "iaca.key", PASS.encode()).public_key() == cert.public_key()
+
+
+def test_root_days_sets_the_lifetime(capsys, env):
+    code, _, err = run(capsys, "root", "sdjwt", "--key", env / "k", "--out", env / "c.pem",
+                       "--not-before", NB, "--days", 200)
+    assert code == 0, err
+    c = cert_at(env / "c.pem")
+    assert (c.not_valid_after_utc - c.not_valid_before_utc).days == 200
+
+
+def test_ds_and_leaf_chain_and_print_seals(capsys, env, subject_pem):
+    make_root(capsys, env, "iaca")
+    make_root(capsys, env, "sdjwt")
+    code, out, err = run(capsys, "ds", "--root-key", env / "iaca.key", "--root-cert",
+                         env / "iaca.pem", "--subject-key", subject_pem, "--out", env / "ds.pem",
+                         "--not-before", NB)
+    assert code == 0, err
+    ds = cert_at(env / "ds.pem")
+    ds.verify_directly_issued_by(cert_at(env / "iaca.pem"))
+    assert seal_line(out) == seal.seal(ds)
+
+    code, out, err = run(capsys, "leaf", "--root-key", env / "sdjwt.key", "--root-cert",
+                         env / "sdjwt.pem", "--subject-key", subject_pem, "--iss", ISS,
+                         "--out", env / "leaf.pem", "--not-before", NB, "--days", 14)
+    assert code == 0, err
+    leaf = cert_at(env / "leaf.pem")
+    leaf.verify_directly_issued_by(cert_at(env / "sdjwt.pem"))
+    assert (leaf.not_valid_after_utc - leaf.not_valid_before_utc).days == 14
+    assert f"serial {leaf.serial_number:x}" in out
+
+
+def test_anchor_command_printed_when_lockbox_and_alias_are_given(capsys, env):
+    code, out, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c.pem",
+                         "--not-before", NB, "--lockbox", "/secure/box", "--alias", "reissuer")
+    assert code == 0, err
+    [line] = [l for l in out.splitlines() if l.startswith("anchor ")]
+    assert line.removeprefix("anchor ") == seal.anchor_command(
+        cert_at(env / "c.pem"), lockbox="/secure/box", alias="reissuer")
+
+
+def test_seal_subcommand(capsys, env):
+    make_root(capsys, env, "iaca")
+    code, out, _ = run(capsys, "seal", env / "iaca.pem", "--lockbox", "/b", "--alias", "a")
+    assert code == 0
+    assert seal_line(out) == seal.seal(cert_at(env / "iaca.pem"))
+    assert "anchor uv run" in out
+
+
+def test_crl_with_a_revocation(capsys, env, subject_pem):
+    make_root(capsys, env, "sdjwt")
+    run(capsys, "leaf", "--root-key", env / "sdjwt.key", "--root-cert", env / "sdjwt.pem",
+        "--subject-key", subject_pem, "--iss", ISS, "--out", env / "leaf.pem", "--not-before", NB)
+    serial = cert_at(env / "leaf.pem").serial_number
+    code, _, err = run(capsys, "crl", "--root-key", env / "sdjwt.key", "--root-cert",
+                       env / "sdjwt.pem", "--number", 7, "--revoke", hex(serial),
+                       "--this-update", "2026-10-02T00:00:00+00:00", "--out", env / "root.crl")
+    assert code == 0, err
+    issued = x509.load_pem_x509_crl((env / "root.crl").read_bytes())
+    assert issued.get_revoked_certificate_by_serial_number(serial) is not None
+    assert issued.next_update_utc.isoformat() == "2026-10-09T00:00:00+00:00"
+    # A CRL is republished, so its file may be replaced.
+    code, _, err = run(capsys, "crl", "--root-key", env / "sdjwt.key", "--root-cert",
+                       env / "sdjwt.pem", "--number", 8, "--this-update",
+                       "2026-10-03T00:00:00+00:00", "--out", env / "root.crl")
+    assert code == 0, err
+
+
+def test_certificate_output_is_never_overwritten(capsys, env):
+    make_root(capsys, env, "iaca")
+    before = (env / "iaca.pem").read_bytes()
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "other.key",
+                       "--out", env / "iaca.pem", "--not-before", NB)
+    assert code == 2
+    assert errors.OUTPUT_EXISTS.code in err
+    assert (env / "iaca.pem").read_bytes() == before
+    assert not (env / "other.key").exists(), "nothing is written when the refusal comes first"
+
+
+def test_refusals_print_the_code_and_exit_2(capsys, env, subject_pem):
+    make_root(capsys, env, "iaca")
+    code, out, err = run(capsys, "leaf", "--root-key", env / "iaca.key", "--root-cert",
+                         env / "iaca.pem", "--subject-key", subject_pem, "--iss", ISS,
+                         "--out", env / "leaf.pem", "--not-before", NB)
+    assert code == 2 and out == ""
+    assert errors.WRONG_ISSUER.code in err
+    assert not (env / "leaf.pem").exists()
+
+
+def test_naive_not_before_is_refused(capsys, env):
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c",
+                       "--not-before", "2026-10-01T00:00:00")
+    assert code == 2 and errors.NAIVE_TIME.code in err
+
+
+def test_unreadable_inputs(capsys, env):
+    make_root(capsys, env, "iaca")
+    (env / "junk").write_text("junk")
+    code, _, err = run(capsys, "ds", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--subject-key", env / "junk", "--out", env / "ds.pem")
+    assert code == 2 and errors.SUBJECT_KEY_UNREADABLE.code in err
+    code, _, err = run(capsys, "ds", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--subject-key", env / "absent", "--out", env / "ds.pem")
+    assert code == 2 and errors.SUBJECT_KEY_UNREADABLE.code in err
+    code, _, err = run(capsys, "seal", env / "junk")
+    assert code == 2 and errors.CERTIFICATE_UNREADABLE.code in err
+    code, _, err = run(capsys, "seal", env / "absent")
+    assert code == 2 and errors.CERTIFICATE_UNREADABLE.code in err
+
+
+def test_default_not_before_is_now(capsys, env):
+    import datetime
+    before = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c.pem")
+    assert code == 0, err
+    assert before <= cert_at(env / "c.pem").not_valid_before_utc <= datetime.datetime.now(
+        datetime.UTC)
+
+
+def test_passphrase_is_prompted_when_not_in_the_environment(capsys, env, monkeypatch):
+    monkeypatch.delenv("DEMO_CA_PASSPHRASE")
+    answers = iter([PASS, PASS, PASS])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: next(answers))
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c.pem",
+                       "--not-before", NB)
+    assert code == 0, err
+    code, _, err = run(capsys, "crl", "--root-key", env / "k", "--root-cert", env / "c.pem",
+                       "--number", 1, "--this-update", NB, "--out", env / "x.crl")
+    assert code == 0, err
+
+
+def test_a_mistyped_confirmation_writes_nothing(capsys, env, monkeypatch):
+    monkeypatch.delenv("DEMO_CA_PASSPHRASE")
+    answers = iter([PASS, PASS + "x"])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: next(answers))
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c.pem",
+                       "--not-before", NB)
+    assert code == 2 and errors.PASSPHRASE_MISMATCH.code in err
+    assert not (env / "k").exists() and not (env / "c.pem").exists()
+
+
+def test_console_script_is_installed(env):
+    result = subprocess.run(["demo-ca", "--help"], capture_output=True, text=True)
+    assert result.returncode == 0 and "root" in result.stdout
+
+
+def test_malformed_time_is_a_coded_refusal(capsys, env):
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "k", "--out", env / "c",
+                       "--not-before", "next tuesday")
+    assert code == 2 and errors.MALFORMED_TIME.code in err

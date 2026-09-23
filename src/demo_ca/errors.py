@@ -160,3 +160,29 @@ CRL_NUMBER_OUT_OF_RANGE = ErrorCode(
     hint="RFC 5280 §5.2.3: CRL numbers increase monotonically, so each published CRL takes the "
          "next one.",
 )
+
+# --- the command line ---
+
+OUTPUT_EXISTS = ErrorCode(
+    "e.state.conflict.ca.output.exists.f",
+    "There is already a certificate at that path, and I will not overwrite it.",
+    detail="{path} already exists.",
+    args=("path",),
+    hint="A certificate that has been published or anchored should stay where it is. Choose a new "
+         "path. CRLs are the exception, because they are meant to be republished.",
+)
+
+PASSPHRASE_MISMATCH = ErrorCode(
+    "e.input.multi.ca.passphrase.f",
+    "The two passphrases you typed do not match, so I wrote nothing.",
+    hint="A mistyped passphrase on a new root key would lock it for good, which is why it is "
+         "asked for twice.",
+)
+
+MALFORMED_TIME = ErrorCode(
+    "e.input.format.ca.time.iso.f",
+    "That is not an ISO 8601 timestamp.",
+    detail="{field} is {text!r}, which does not parse as ISO 8601.",
+    args=("field", "text"),
+    hint="Write it with an offset, such as 2026-10-01T00:00:00+00:00.",
+)
