@@ -83,7 +83,10 @@ def _crl(a) -> None:
         revoked=[(_serial(text), this_update) for text in a.revoke],
         next_update_after=datetime.timedelta(days=a.days))
     _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
-    pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
+    try:
+        pathlib.Path(a.out).write_bytes(issued.public_bytes(serialization.Encoding.PEM))
+    except OSError as cause:
+        raise errors.OUTPUT_UNWRITABLE(path=str(a.out), cause=cause.strerror) from None
     print(f"wrote {a.out}")
 
 
@@ -136,7 +139,7 @@ def _demand_replaceable_crl(out: pathlib.Path, root: x509.Certificate) -> None:
         return
     try:
         existing = x509.load_pem_x509_crl(out.read_bytes())
-    except ValueError:
+    except (OSError, ValueError):
         raise errors.OUTPUT_EXISTS(path=str(out)) from None
     if existing.issuer != root.subject or not existing.is_signature_valid(root.public_key()):
         raise errors.OUTPUT_EXISTS(path=str(out))

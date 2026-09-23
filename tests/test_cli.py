@@ -338,3 +338,21 @@ def test_revoke_accepts_hex_and_decimal(capsys, env):
     assert code == 0, err
     issued = x509.load_pem_x509_crl((env / "x.crl").read_bytes())
     assert sorted(r.serial_number for r in issued) == [31, 31, 32]
+
+
+def test_an_unwritable_crl_output_is_a_coded_refusal(capsys, env):
+    """Copilot on #1: the CRL write raised a bare OSError, where certificates were coded."""
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "missing-dir" / "x.crl")
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+
+
+def test_a_directory_at_the_crl_output_is_a_coded_refusal(capsys, env):
+    make_root(capsys, env, "iaca")
+    (env / "adir").mkdir()
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--this-update", NB,
+                       "--out", env / "adir")
+    assert code == 2 and errors.OUTPUT_EXISTS.code in err
