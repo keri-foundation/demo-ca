@@ -46,8 +46,15 @@ def _root(a) -> None:
     make = profiles.iaca_root if a.kind == "iaca" else profiles.sdjwt_root
     cert = make(key=key, not_before=_moment(a.not_before, "--not-before"),
                 lifetime=_days(a.days, profiles.ROOT_LIFETIME))
-    keys.save(key, a.key, passphrase)
-    _publish(cert, out, a)
+    # The certificate first, so a path that cannot be written stops before the key exists; and
+    # if the key then cannot be saved, the certificate goes too, since nothing can sign under it.
+    _write(cert, out)
+    try:
+        keys.save(key, a.key, passphrase)
+    except BaseException:
+        out.unlink()
+        raise
+    _report(cert, out, a)
 
 
 def _ds(a) -> None:
@@ -85,8 +92,19 @@ def _seal(a) -> None:
 # --- reading and writing ---
 
 def _publish(cert: x509.Certificate, out: pathlib.Path, a) -> None:
-    with open(out, "xb") as handle:
-        handle.write(cert.public_bytes(serialization.Encoding.PEM))
+    _write(cert, out)
+    _report(cert, out, a)
+
+
+def _write(cert: x509.Certificate, out: pathlib.Path) -> None:
+    try:
+        with open(out, "xb") as handle:
+            handle.write(cert.public_bytes(serialization.Encoding.PEM))
+    except OSError as cause:
+        raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
+
+
+def _report(cert: x509.Certificate, out: pathlib.Path, a) -> None:
     print(f"wrote {out}")
     print(f"serial {cert.serial_number:x}")
     _announce(cert, a)

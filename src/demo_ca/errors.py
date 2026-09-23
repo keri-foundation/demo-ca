@@ -212,3 +212,11 @@ KEY_PERMISSIONS = ErrorCode(
     hint="A copied key keeps whatever mode the copy gave it. chmod 600 it, after checking that "
          "nobody else has read it in the meantime.",
 )
+
+OUTPUT_UNWRITABLE = ErrorCode(
+    "e.input.format.ca.output.path.f",
+    "I cannot write to that output path.",
+    detail="{path} cannot be created: {cause}.",
+    args=("path", "cause"),
+    hint="Check that its directory exists and is writable. Nothing else was written.",
+)

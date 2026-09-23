@@ -263,3 +263,19 @@ def test_crl_serial_zero_is_a_coded_refusal(capsys, env):
                        "--out", env / "x.crl")
     assert code == 2 and errors.SERIAL_OUT_OF_RANGE.code in err
     assert not (env / "x.crl").exists()
+
+
+def test_an_unwritable_output_leaves_no_root_key(capsys, env):
+    """Copilot on #1: the key was saved before the certificate path was known to be writable."""
+    code, _, err = run(capsys, "root", "iaca", "--key", env / "iaca.key",
+                       "--out", env / "missing-dir" / "iaca.pem", "--not-before", NB)
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+    assert not (env / "iaca.key").exists()
+
+
+def test_a_refused_key_leaves_no_certificate(capsys, env, tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True)
+    code, _, err = run(capsys, "root", "iaca", "--key", tmp_path / "repo" / "iaca.key",
+                       "--out", env / "iaca.pem", "--not-before", NB)
+    assert code == 2 and errors.KEY_IN_GIT_TREE.code in err
+    assert not (env / "iaca.pem").exists()
