@@ -47,3 +47,21 @@ def test_anchor_command_quotes_hostile_arguments(iaca):
     command = seal.anchor_command(cert, lockbox="/tmp/a b; rm -rf ~", alias="x'y")
     assert "'/tmp/a b; rm -rf ~'" in command
     assert "; rm -rf ~ " not in command.replace("'/tmp/a b; rm -rf ~'", "")
+
+
+def test_anchor_command_quotes_the_project_path(iaca):
+    """Copilot on #1: the project path went into the shell command unquoted."""
+    import shlex
+
+    cert, _ = iaca
+    command = seal.anchor_command(cert, lockbox="/b", alias="a", project="/tmp/my project; x")
+    assert shlex.split(command)[3] == "/tmp/my project; x"
+
+
+def test_anchor_command_expands_the_default_tilde(iaca):
+    import os
+    import shlex
+
+    cert, _ = iaca
+    command = seal.anchor_command(cert, lockbox="/b", alias="a")
+    assert shlex.split(command)[3] == os.path.expanduser("../arf-interop")

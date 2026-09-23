@@ -9,6 +9,7 @@ CA that needs one hash function does not inherit a KERI stack; the suite checks 
 from __future__ import annotations
 
 import json
+import os
 import shlex
 from base64 import urlsafe_b64encode
 
@@ -55,10 +56,12 @@ def anchor_command(cert: x509.Certificate, *, lockbox: str, alias: str,
     """The one shell command that anchors this certificate's seal in the reissuer's KEL.
 
     The lockbox passcode is read from ``HETI_PASSCODE`` and never appears on the command line,
-    where it would land in shell history and in every process listing.
+    where it would land in shell history and in every process listing. Every argument is quoted,
+    the project path included, and ``~`` is expanded here because quoting stops the shell doing it.
     """
     sealed = json.dumps(seal(cert), separators=(",", ":"))
     return " ".join([
-        "uv", "run", "--project", project, "python", "-c", shlex.quote(_ANCHOR),
+        "uv", "run", "--project", shlex.quote(os.path.expanduser(project)), "python", "-c",
+        shlex.quote(_ANCHOR),
         shlex.quote(lockbox), shlex.quote(alias), shlex.quote(sealed),
     ])
