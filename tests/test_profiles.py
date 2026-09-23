@@ -502,7 +502,8 @@ def test_a_self_issued_root_whose_signature_does_not_verify_is_not_an_issuer(
                                  not_before=T0)
 
 
-def _root_shaped(*, key, subject, crl, extra=None, ian=True, digital_signature=False):
+def _root_shaped(*, key, subject, crl, extra=None, ian=True, digital_signature=False,
+                 points=None):
     """Everything a real root has, so only the named difference can refuse it (Copilot on #1)."""
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
                .public_key(key.public_key()).serial_number(x509.random_serial_number())
@@ -515,7 +516,7 @@ def _root_shaped(*, key, subject, crl, extra=None, ian=True, digital_signature=F
                .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
                               critical=False)
-               .add_extension(x509.CRLDistributionPoints([x509.DistributionPoint(
+               .add_extension(x509.CRLDistributionPoints(points or [x509.DistributionPoint(
                    full_name=[x509.UniformResourceIdentifier(crl)], relative_name=None,
                    reasons=None, crl_issuer=None)]), critical=False))
     if ian:
@@ -623,3 +624,29 @@ def test_an_iaca_whose_issuer_alt_name_is_not_the_demo_base_is_refused(aid_key, 
     with raises_code(errors.WRONG_ISSUER):
         profiles.document_signer(issuer=(builder.sign(key, hashes.SHA256()), key),
                                  subject_key=aid_key.public_key(), not_before=T0)
+
+
+def _point(*names, reasons=None, crl_issuer=None):
+    return x509.DistributionPoint(full_name=list(names), relative_name=None, reasons=reasons,
+                                  crl_issuer=crl_issuer)
+
+
+URI = x509.UniformResourceIdentifier
+
+
+@pytest.mark.parametrize("points", [
+    [_point(x509.DNSName(profiles.IACA_CRL))],
+    [_point(URI(profiles.IACA_CRL), URI("https://trust.bakobo.com/demo/other.crl"))],
+    [_point(URI(profiles.IACA_CRL)), _point(URI("https://trust.bakobo.com/demo/other.crl"))],
+    [_point(URI(profiles.IACA_CRL), reasons=frozenset({x509.ReasonFlags.key_compromise}))],
+    [_point(URI(profiles.IACA_CRL), crl_issuer=[URI(profiles.DEMO_BASE)])],
+], ids=["dns-name", "two-names", "two-points", "reasons", "crl-issuer"])
+def test_a_root_whose_crl_point_is_not_exactly_the_profiles_is_refused(aid_key, points,
+                                                                        raises_code):
+    """Copilot on #1: flattening GeneralNames to strings let a DNSName holding the URL through."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    impostor = _root_shaped(key=key, subject=profiles.iaca_root(key=key, not_before=T0).subject,
+                            crl=profiles.IACA_CRL, points=points)
+    with raises_code(errors.WRONG_ISSUER):
+        profiles.document_signer(issuer=(impostor, key), subject_key=aid_key.public_key(),
+                                 not_before=T0)

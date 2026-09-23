@@ -288,13 +288,12 @@ def _is_root_for(cert: x509.Certificate, crl: str) -> bool:
     usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
     points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
     ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
-    urls = [name.value for point in points for name in point.full_name or ()]
     if x509.IssuerAlternativeName.oid in extensions:
         ian = cert.extensions.get_extension_for_class(x509.IssuerAlternativeName).value
         if list(ian) != list(_issuer_alt_name()):
             return False
     if not (constraints.ca and constraints.path_length == 0
-            and usage == _key_usage(signs_certificates=True) and urls == [crl]
+            and usage == _key_usage(signs_certificates=True) and points == _crl_point(crl)
             and ski == x509.SubjectKeyIdentifier.from_public_key(cert.public_key())):
         return False
     try:
