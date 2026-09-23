@@ -254,3 +254,12 @@ def test_key_and_out_collide_through_a_symlinked_directory(capsys, env):
                        env / "alias" / "x", "--not-before", NB)
     assert code == 2 and errors.PATHS_COLLIDE.code in err
     assert not (env / "real" / "x").exists()
+
+
+def test_crl_serial_zero_is_a_coded_refusal(capsys, env):
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, "crl", "--root-key", env / "iaca.key", "--root-cert",
+                       env / "iaca.pem", "--number", 1, "--revoke", "0", "--this-update", NB,
+                       "--out", env / "x.crl")
+    assert code == 2 and errors.SERIAL_OUT_OF_RANGE.code in err
+    assert not (env / "x.crl").exists()

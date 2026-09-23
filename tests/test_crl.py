@@ -105,3 +105,15 @@ def test_issuer_key_must_match(iaca, raises_code):
     with raises_code(errors.ISSUER_KEY_MISMATCH):
         crl.issue(issuer=(iaca[0], ec.generate_private_key(ec.SECP256R1())), this_update=T0,
                   number=1)
+
+
+@pytest.mark.parametrize("serial", [0, -1, 2 ** 159])
+def test_a_serial_outside_rfc5280_is_a_coded_refusal(iaca, serial, raises_code):
+    """Copilot on #1: cryptography raised a bare ValueError for these."""
+    with raises_code(errors.SERIAL_OUT_OF_RANGE):
+        crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(serial, T0)])
+
+
+def test_the_largest_legal_serial_is_accepted(iaca):
+    issued = crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(2 ** 159 - 1, T0)])
+    assert issued.get_revoked_certificate_by_serial_number(2 ** 159 - 1) is not None

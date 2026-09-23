@@ -195,3 +195,11 @@ PATHS_COLLIDE = ErrorCode(
     hint="The key would be written first and the certificate would then fail on it, leaving a "
          "private key where a public certificate was meant to be.",
 )
+
+SERIAL_OUT_OF_RANGE = ErrorCode(
+    "e.input.range.ca.serial.f",
+    "That is not a serial number a certificate can have.",
+    detail="The serial {serial} is outside 1 to 2^159 - 1.",
+    args=("serial",),
+    hint="RFC 5280 §4.1.2.2: a serial is a positive integer of at most 20 octets.",
+)

@@ -12,6 +12,9 @@ from . import errors, profiles
 
 NEXT_UPDATE_AFTER = datetime.timedelta(days=7)
 
+MAX_SERIAL = 2 ** 159
+"""RFC 5280 §4.1.2.2 allows at most 20 octets, and a DER INTEGER spends its top bit on the sign."""
+
 
 def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
           next_update_after: datetime.timedelta = NEXT_UPDATE_AFTER) -> x509.CertificateRevocationList:
@@ -40,6 +43,8 @@ def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
         .add_extension(x509.CRLNumber(number), critical=False)
     )
     for serial, when in revoked:
+        if not 0 < serial < MAX_SERIAL:
+            raise errors.SERIAL_OUT_OF_RANGE(serial=serial)
         profiles.demand_aware(when, "revocation time")
         builder = builder.add_revoked_certificate(
             x509.RevokedCertificateBuilder().serial_number(serial).revocation_date(when).build())
