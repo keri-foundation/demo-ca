@@ -206,8 +206,8 @@ SERIAL_OUT_OF_RANGE = ErrorCode(
 
 KEY_PERMISSIONS = ErrorCode(
     "e.rule.ca.key.mode.f",
-    "That root key file can be read or written by someone other than its owner.",
-    detail="{path} has mode {mode}, which grants access beyond the owner.",
+    "That root key file does not have the mode a root key is kept at.",
+    detail="{path} has mode {mode}, and a root key must be 0600 or 0400.",
     args=("path", "mode"),
     hint="A copied key keeps whatever mode the copy gave it. chmod 600 it, after checking that "
          "nobody else has read it in the meantime.",

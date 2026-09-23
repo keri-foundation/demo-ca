@@ -151,7 +151,7 @@ def test_encrypted_header_over_garbage_is_unreadable_not_a_wrong_passphrase(outs
         keys.load(path, PASS)
 
 
-@pytest.mark.parametrize("mode", [0o640, 0o604, 0o644, 0o660, 0o620])
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o644, 0o660, 0o620, 0o700, 0o500, 0o200])
 def test_a_key_readable_by_anyone_else_is_refused(outside, mode, raises_code):
     """Copilot on #1: a copied root key keeps whatever mode the copy gave it."""
     path = outside / "k"

@@ -65,16 +65,16 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
 def load(path, passphrase: bytes) -> ec.EllipticCurvePrivateKey:
     """Read an encrypted root key, refusing an unencrypted one and anything that is not P-256.
 
-    The file's mode is checked before a byte is read: a key anyone but its owner can read or write
-    is refused, since save() only ever writes 0600 and a wider mode means the file was copied or
-    changed by something else.
+    The file's mode is checked before a byte is read, and only 0600 or 0400 is accepted: save()
+    only ever writes 0600, so any other mode means the file was copied or changed by something
+    else.
     """
     resolved = _demand_outside_git(path)
     try:
         mode = stat.S_IMODE(os.stat(resolved).st_mode)
     except FileNotFoundError:
         raise errors.KEY_MISSING(path=str(resolved)) from None
-    if mode & 0o077:
+    if mode not in (0o600, 0o400):
         raise errors.KEY_PERMISSIONS(path=str(resolved), mode=oct(mode))
     pem = resolved.read_bytes()
     if not pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"):
