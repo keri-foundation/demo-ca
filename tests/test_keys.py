@@ -209,3 +209,27 @@ def test_a_key_whose_parent_is_a_file_is_a_coded_refusal(outside, raises_code):
     (outside / "afile").write_text("x")
     with raises_code(errors.OUTPUT_UNWRITABLE):
         keys.save(keys.generate(), outside / "afile" / "k", PASS)
+
+
+def test_a_failing_cleanup_does_not_mask_the_coded_error(outside, monkeypatch, raises_code):
+    """Codex on #1: an unlink failure during cleanup replaced OUTPUT_UNWRITABLE."""
+    class Full:
+        def __init__(self, descriptor, mode):
+            os.close(descriptor)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, data):
+            raise OSError(28, "No space left on device")
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(keys.os, "fdopen", Full)
+    monkeypatch.setattr(keys.pathlib.Path, "unlink", refuse)
+    with raises_code(errors.OUTPUT_UNWRITABLE):
+        keys.save(keys.generate(), outside / "k", PASS)

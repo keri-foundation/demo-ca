@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pathlib
 import stat
@@ -66,7 +67,10 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
         with os.fdopen(descriptor, "wb") as out:
             out.write(pem)
     except OSError as cause:
-        resolved.unlink()
+        # Removing the partial file is best effort; if that fails too, the coded error below is
+        # still the one the caller needs to see.
+        with contextlib.suppress(OSError):
+            resolved.unlink()
         raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=cause.strerror) from None
     return resolved
 
