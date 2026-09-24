@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import pathlib
 import os
 import subprocess
 
@@ -420,12 +421,15 @@ def _crl_args(env, number=1):
 
 
 def test_a_crl_is_fsynced_then_renamed_then_its_directory_fsynced(capsys, env, monkeypatch):
-    """Codex on #1: publication was not crash-durable. The file is 0600 until complete."""
+    """Codex on #1: the final mode is set on the open descriptor before its fsync, and the
+    directory is opened before the rename, so no path-based chmod follows a swapped symlink and a
+    directory failure is reported before publication."""
     import stat
 
     make_root(capsys, env, "iaca")
     events = []
-    real_fsync, real_replace = cli.os.fsync, cli.os.replace
+    real_fsync, real_replace, real_open = cli.os.fsync, cli.os.replace, cli.os.open
+    real_chmod = cli.os.chmod
 
     def fsync(descriptor):
         mode = os.fstat(descriptor).st_mode
@@ -436,11 +440,59 @@ def test_a_crl_is_fsynced_then_renamed_then_its_directory_fsynced(capsys, env, m
         events.append(f"replace-{stat.S_IMODE(os.stat(source).st_mode):o}")
         real_replace(source, target)
 
+    def open_(path, flags, *args):
+        descriptor = real_open(path, flags, *args)
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            events.append("open-dir")
+        return descriptor
+
+    def chmod(*args, **kwargs):
+        events.append("path-chmod")
+        real_chmod(*args, **kwargs)
+
     monkeypatch.setattr(cli.os, "fsync", fsync)
     monkeypatch.setattr(cli.os, "replace", replace)
+    monkeypatch.setattr(cli.os, "open", open_)
+    monkeypatch.setattr(cli.os, "chmod", chmod)
     code, _, err = run(capsys, *_crl_args(env))
     assert code == 0, err
-    assert events == ["fsync-file-600", "replace-644", "fsync-dir"]
+    assert events == ["open-dir", "fsync-file-644", "replace-644", "fsync-dir"]
+
+
+def test_a_directory_that_cannot_be_opened_stops_publication(capsys, env, monkeypatch):
+    make_root(capsys, env, "iaca")
+    code, _, err = run(capsys, *_crl_args(env))
+    assert code == 0, err
+    before = (env / "x.crl").read_bytes()
+
+    real_open = cli.os.open
+
+    def refuse(path, flags, *args):
+        if pathlib.Path(path) == env:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(cli.os, "open", refuse)
+    code, _, err = run(capsys, *_crl_args(env, number=2))
+    assert code == 2 and errors.OUTPUT_UNWRITABLE.code in err
+    assert (env / "x.crl").read_bytes() == before
+    assert sorted(p.name for p in env.iterdir()) == ["iaca.key", "iaca.pem", "x.crl"]
+
+
+def test_without_o_directory_a_crl_still_publishes(capsys, env, monkeypatch):
+    make_root(capsys, env, "iaca")
+    monkeypatch.delattr(cli.os, "O_DIRECTORY")
+    code, _, err = run(capsys, *_crl_args(env))
+    assert code == 0, err
+
+
+def test_without_o_directory_a_non_directory_is_refused_and_closed(env, monkeypatch):
+    monkeypatch.delattr(cli.os, "O_DIRECTORY")
+    (env / "afile").write_text("x")
+    before = len(os.listdir("/proc/self/fd"))
+    with pytest.raises(NotADirectoryError):
+        cli._open_directory(env / "afile")
+    assert len(os.listdir("/proc/self/fd")) == before
 
 
 def test_a_failing_fdopen_closes_the_descriptor_and_leaves_nothing(capsys, env, monkeypatch):

@@ -16,6 +16,7 @@ import getpass
 import json
 import os
 import pathlib
+import stat
 import sys
 import tempfile
 
@@ -104,36 +105,56 @@ def _replace_atomically(out: pathlib.Path, data: bytes) -> None:
     """Publish ``data`` at ``out`` so that a crash or failure leaves the old CRL or the new one,
     never a mix and never a partial file.
 
-    The data goes to a 0600 temporary file beside ``out``, which is fsynced, made 0644 (a CRL is
-    public) only once complete, renamed over ``out``, and then the directory is fsynced so the
-    rename itself survives a crash. The descriptor is closed on every path.
+    The data goes to a 0600 temporary file beside ``out``. Once it is complete it is made 0644 (a
+    CRL is public) through its descriptor, fsynced, and renamed over ``out``, and the directory,
+    opened before anything was published, is fsynced so the rename survives a crash. Every
+    descriptor is closed on every path.
     """
     try:
         descriptor, temporary = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.",
                                                  suffix=".tmp")
     except OSError as cause:
         raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
-    try:
+    with contextlib.ExitStack() as closing:
         try:
-            handle = os.fdopen(descriptor, "wb")
-        except OSError:
-            os.close(descriptor)
-            raise
-        with handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, out)
-        directory = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
+            try:
+                handle = os.fdopen(descriptor, "wb")
+            except OSError:
+                os.close(descriptor)
+                raise
+            with handle:
+                # The directory is opened before anything is published, so a failure there is
+                # reported while the old CRL is still in place.
+                directory = _open_directory(out.parent)
+                closing.callback(os.close, directory)
+                handle.write(data)
+                handle.flush()
+                # The final mode goes on the open descriptor, before the fsync that makes it
+                # durable; a path-based chmod could follow a symlink swapped in meanwhile.
+                os.fchmod(handle.fileno(), 0o644)
+                os.fsync(handle.fileno())
+            os.replace(temporary, out)
             os.fsync(directory)
-        finally:
-            os.close(directory)
-    except OSError as cause:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
+        except OSError as cause:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise errors.OUTPUT_UNWRITABLE(path=str(out), cause=cause.strerror) from None
+
+
+def _open_directory(path: pathlib.Path) -> int:
+    """A read-only descriptor on ``path``, which must be a directory.
+
+    O_DIRECTORY makes the kernel refuse anything else. Where the platform lacks it, the check is
+    made on the opened descriptor instead, and the descriptor is closed before refusing.
+    """
+    flag = getattr(os, "O_DIRECTORY", None)
+    if flag is not None:
+        return os.open(path, os.O_RDONLY | flag)
+    descriptor = os.open(path, os.O_RDONLY)
+    if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise NotADirectoryError(20, "Not a directory", str(path))
+    return descriptor
 
 
 def _write(cert: x509.Certificate, out: pathlib.Path) -> None:
