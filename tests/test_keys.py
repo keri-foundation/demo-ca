@@ -236,3 +236,25 @@ def test_a_failing_cleanup_does_not_mask_the_coded_error(outside, monkeypatch, r
     assert (outside / "k").exists(), "the partial file is left, and the error says so"
     assert "could not be removed" in str(caught.value)
     assert "Permission denied" in str(caught.value)
+
+
+def test_a_failing_fdopen_closes_the_key_descriptor(outside, monkeypatch, raises_code):
+    """Codex on #1: a fake fdopen that neither opens nor closes must not leak the descriptor."""
+    opened = []
+    real_open = keys.os.open
+
+    def open_(path, flags, *args):
+        descriptor = real_open(path, flags, *args)
+        opened.append(descriptor)
+        return descriptor
+
+    def refuse(descriptor, mode):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(keys.os, "open", open_)
+    monkeypatch.setattr(keys.os, "fdopen", refuse)
+    with raises_code(errors.OUTPUT_UNWRITABLE):
+        keys.save(keys.generate(), outside / "k", PASS)
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+    assert not (outside / "k").exists()

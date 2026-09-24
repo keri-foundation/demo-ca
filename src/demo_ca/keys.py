@@ -63,7 +63,12 @@ def save(key: ec.EllipticCurvePrivateKey, path, passphrase: bytes) -> pathlib.Pa
     except OSError as cause:
         raise errors.OUTPUT_UNWRITABLE(path=str(resolved), cause=cause.strerror) from None
     try:
-        with os.fdopen(descriptor, "wb") as out:
+        try:
+            out = os.fdopen(descriptor, "wb")
+        except OSError:
+            os.close(descriptor)
+            raise
+        with out:
             out.write(pem)
     except OSError as cause:
         # Removing the partial file is best effort. If that fails too, the coded error is still
