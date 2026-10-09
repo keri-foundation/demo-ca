@@ -81,11 +81,14 @@ def _leaf(a) -> None:
 def _crl(a) -> None:
     this_update = _moment(a.this_update, "--this-update")
     issuer = _issuer(a)
+    # The CRL being replaced is read first, so its revocations carry into the new one rather than
+    # vanishing from it (this.i @4xn5yyuq).
+    # Two runs at once can still each read the same CRL and the later rename wins ~66ev.
+    previous = _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
     issued = crl.issue(
         issuer=issuer, this_update=this_update, number=a.number,
         revoked=[(_serial(text), this_update) for text in a.revoke],
-        next_update_after=datetime.timedelta(days=a.days))
-    _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
+        next_update_after=datetime.timedelta(days=a.days), previous=previous)
     _replace_atomically(pathlib.Path(a.out), issued.public_bytes(serialization.Encoding.PEM))
     print(f"wrote {a.out}")
 
@@ -184,21 +187,24 @@ def _fresh(path) -> pathlib.Path:
     return out
 
 
-def _demand_replaceable_crl(out: pathlib.Path, root: x509.Certificate) -> None:
-    """A CRL is republished, so its file may be replaced, but only by a CRL from the same root:
-    same issuer name and signed by the same key, since two roots of one profile share a name.
+def _demand_replaceable_crl(out: pathlib.Path,
+                            root: x509.Certificate) -> x509.CertificateRevocationList | None:
+    """The CRL already at ``out``, or None if there is none.
 
-    Anything else at that path, a root key or a certificate most dangerously, is refused before a
-    byte is written.
+    A CRL is republished, so its file may be replaced, but only by a CRL from the same root: same
+    issuer name and signed by the same key, since two roots of one profile share a name. Anything
+    else at that path, a root key or a certificate most dangerously, is refused before a byte is
+    written.
     """
     if not out.exists():
-        return
+        return None
     try:
         existing = x509.load_pem_x509_crl(out.read_bytes())
     except (OSError, ValueError):
         raise errors.OUTPUT_EXISTS(path=str(out)) from None
     if existing.issuer != root.subject or not existing.is_signature_valid(root.public_key()):
         raise errors.OUTPUT_EXISTS(path=str(out))
+    return existing
 
 
 def _passphrase(*, confirm: bool = False) -> bytes:

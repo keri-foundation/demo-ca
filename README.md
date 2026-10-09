@@ -32,6 +32,10 @@ demo-ca leaf --root-key $K/sdjwt.key --root-cert sdjwt-root.pem --subject-key ai
 
 demo-ca crl --root-key $K/iaca.key  --root-cert iaca.pem       --number 1 --out iaca.crl
 demo-ca crl --root-key $K/sdjwt.key --root-cert sdjwt-root.pem --number 1 --out sdjwt-root.crl
+
+# Renewing: the next number, and only the new serials. Every revocation already in the CRL at
+# --out is carried forward, so nothing revoked becomes valid again.
+demo-ca crl --root-key $K/sdjwt.key --root-cert sdjwt-root.pem --number 2 --revoke 0x1f --out sdjwt-root.crl
 ```
 
 | Certificate | Validity | Critical extensions | Also carries |

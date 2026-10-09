@@ -161,6 +161,37 @@ CRL_NUMBER_OUT_OF_RANGE = ErrorCode(
          "next one.",
 )
 
+PREVIOUS_CRL_FOREIGN = ErrorCode(
+    "e.input.multi.ca.crl.previous.f",
+    "The CRL being replaced was not issued by this root.",
+    detail="The previous CRL names {found}, and it must both name {issuer} and verify under that "
+           "root's key.",
+    args=("found", "issuer"),
+    hint="A renewed CRL carries forward every revocation the one it replaces listed (this.i "
+         "@4xn5yyuq), so that CRL must be this root's own; two IACA roots share a name, which is "
+         "why its signature is checked as well.",
+)
+
+PREVIOUS_CRL_INCOMPLETE = ErrorCode(
+    "e.rule.ca.crl.previous.complete.f",
+    "The CRL being replaced is not a complete, numbered CRL, so I cannot carry it forward.",
+    detail="The previous CRL {problem}.",
+    args=("problem",),
+    hint="A renewal copies every entry of the CRL it replaces (this.i @4xn5yyuq). A delta CRL "
+         "lists only the changes since its base, so copying it would drop the base's "
+         "revocations, and a CRL with no number has no sequence for the new one to continue.",
+)
+
+CRL_NUMBER_NOT_INCREASING = ErrorCode(
+    "e.state.conflict.ca.crl-number.f",
+    "That CRL number does not follow the CRL it replaces.",
+    detail="The new CRL would be number {number}, and the one it replaces is already {previous}.",
+    args=("number", "previous"),
+    hint="RFC 5280 §5.2.3: CRL numbers increase monotonically, and a verifier holding a "
+         "higher-numbered CRL may ignore a lower one, revocations and all. Use a number above "
+         "the previous CRL's.",
+)
+
 # --- the command line ---
 
 OUTPUT_EXISTS = ErrorCode(
