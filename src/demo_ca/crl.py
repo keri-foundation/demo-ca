@@ -3,7 +3,6 @@ mandatory, and a point that serves nothing is a fetch every strict verifier fail
 
 from __future__ import annotations
 
-import contextlib
 import datetime
 
 from cryptography import x509
@@ -76,8 +75,11 @@ def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate
         raise errors.PREVIOUS_CRL_FOREIGN(found=previous.issuer.rfc4514_string(),
                                           issuer=root.subject.rfc4514_string())
     extensions = previous.extensions
-    with contextlib.suppress(x509.ExtensionNotFound):
+    try:
         extensions.get_extension_for_class(x509.DeltaCRLIndicator)
+    except x509.ExtensionNotFound:
+        pass
+    else:
         raise errors.PREVIOUS_CRL_INCOMPLETE(problem="is a delta CRL")
     try:
         before = extensions.get_extension_for_class(x509.CRLNumber).value.crl_number

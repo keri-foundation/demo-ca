@@ -189,3 +189,11 @@ def test_a_previous_crl_that_is_not_a_complete_numbered_one_is_refused(iaca, ext
     """Hostile pass on #2: a root-signed delta CRL was taken as the whole revocation history."""
     with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=3, previous=_signed(iaca, *extensions))
+
+
+def test_the_number_refusal_names_both_numbers(iaca, raises_code):
+    first = crl.issue(issuer=iaca, this_update=T0, number=7)
+    with raises_code(errors.CRL_NUMBER_NOT_INCREASING) as caught:
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=3, previous=first)
+    assert "number 3" in str(caught.value) and "already 7" in str(caught.value)
+    assert "{" not in caught.value.hint

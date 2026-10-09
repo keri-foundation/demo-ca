@@ -188,7 +188,7 @@ CRL_NUMBER_NOT_INCREASING = ErrorCode(
     args=("number", "previous"),
     hint="RFC 5280 §5.2.3: CRL numbers increase monotonically, and a verifier holding a "
          "higher-numbered CRL may ignore a lower one, revocations and all. Use a number above "
-         "{previous}.",
+         "the previous CRL's.",
 )
 
 # --- the command line ---
