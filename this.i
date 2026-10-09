@@ -83,11 +83,14 @@ A disposable X.509 authority for the SEDI Summit demo, and nothing more = goal:
         entries, revocation date and entry extensions included, into the new one; a serial revoked
         again keeps its original entry, because the first revocation date is the true one. The
         previous CRL must name this root and verify under its key, since two IACA roots share a
-        name and a foreign CRL's entries would revoke the wrong certificates. The published CRL
-        itself is the ledger: the CLI reads it from --out, where it already checks that file before
-        replacing it. Rejected making the caller repeat every serial: that is the defect, and a
-        forgotten one fails open. Rejected a separate revocation database: a second store can drift
-        from what was published, and the published CRL is what verifiers actually see. Tradeoff: a
-        revocation can never be withdrawn, there being no certificateHold or removeFromCRL here,
-        and if the published CRL file is lost its history goes with it and the serials must be
-        supplied again.
+        name and a foreign CRL's entries would revoke the wrong certificates. It must also be a
+        complete CRL with a number below the new one: a delta CRL lists only the changes since its
+        base, so carrying it forward would drop the base's revocations, and RFC 5280 §5.2.3 lets a
+        verifier holding a higher-numbered CRL ignore a lower one, revocations and all. The
+        published CRL itself is the ledger: the CLI reads it from --out, where it already checks
+        that file before replacing it. Rejected making the caller repeat every serial: that is the
+        defect, and a forgotten one fails open. Rejected a separate revocation database: a second
+        store can drift from what was published, and the published CRL is what verifiers actually
+        see. Tradeoff: a revocation can never be withdrawn, there being no certificateHold or
+        removeFromCRL here, and if the published CRL file is lost its history goes with it and the
+        serials must be supplied again.
