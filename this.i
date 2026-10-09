@@ -72,3 +72,22 @@ A disposable X.509 authority for the SEDI Summit demo, and nothing more = goal:
         a document signer, per Annex B as mdoc-interop enforces it, and 90 days for the SD-JWT
         leaf, which HAIP leaves to policy. Tradeoff: renewing a root means reissuing everything
         under it, which is correct for a demo and is what the short root lifetime already implies.
+    A renewed CRL carries forward every revocation the CRL it replaces listed = decision:
+      nid: 4xn5yyuq
+      why: >
+        A CRL is the whole revocation state at its thisUpdate, not a delta: RFC 5280 §5 has a
+        verifier treat a serial absent from the current CRL as not revoked. Before this, each CRL
+        held only the serials passed on that call and the CLI replaced the published file, so
+        renewing a CRL without repeating every earlier --revoke silently made revoked certificates
+        valid again (tick 2vva). So issuance takes the CRL being replaced and copies each of its
+        entries, revocation date and entry extensions included, into the new one; a serial revoked
+        again keeps its original entry, because the first revocation date is the true one. The
+        previous CRL must name this root and verify under its key, since two IACA roots share a
+        name and a foreign CRL's entries would revoke the wrong certificates. The published CRL
+        itself is the ledger: the CLI reads it from --out, where it already checks that file before
+        replacing it. Rejected making the caller repeat every serial: that is the defect, and a
+        forgotten one fails open. Rejected a separate revocation database: a second store can drift
+        from what was published, and the published CRL is what verifiers actually see. Tradeoff: a
+        revocation can never be withdrawn, there being no certificateHold or removeFromCRL here,
+        and if the published CRL file is lost its history goes with it and the serials must be
+        supplied again.
