@@ -82,7 +82,7 @@ def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate
         entries = list(previous)
         for entry in entries:
             entry.extensions  # noqa: B018 -- parsed here so a malformed one is refused with a code
-    except ValueError:
+    except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
         raise errors.PREVIOUS_CRL_INCOMPLETE(
             problem="has an extension that does not parse") from None
     extra = {e.oid.dotted_string for e in extensions} - _ISSUED_EXTENSIONS

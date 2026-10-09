@@ -204,8 +204,8 @@ def test_a_previous_crl_scoped_to_some_reasons_is_refused(iaca, raises_code):
     revocations, and was carried forward as if it listed all of them."""
     scoped = x509.IssuingDistributionPoint(
         full_name=None, relative_name=None, only_contains_user_certs=False,
-        only_contains_ca_certs=False, only_some_reasons=frozenset({x509.ReasonFlags.key_compromise}),
-        indirect_crl=False, only_contains_attribute_certs=False)
+        only_contains_ca_certs=False,
+        only_some_reasons=frozenset({x509.ReasonFlags.key_compromise}), indirect_crl=False, only_contains_attribute_certs=False)
     with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=6,
                   previous=_signed(iaca, x509.CRLNumber(5), scoped))
@@ -218,3 +218,27 @@ def test_a_previous_crl_with_a_malformed_extension_is_a_coded_refusal(iaca, rais
         _signed(iaca, truncated).public_bytes(serialization.Encoding.DER))
     with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=6, previous=previous)
+
+
+@pytest.mark.parametrize("failure", [
+    x509.DuplicateExtension("two CRL numbers", ExtensionOID.CRL_NUMBER),
+    x509.UnsupportedGeneralNameType("an AKI issuer name of no known type"),
+])
+def test_extension_parse_failures_outside_valueerror_are_coded_too(iaca, failure, raises_code):
+    """kimi on #2: cryptography raises these for a malformed extension, and neither is a
+    ValueError. The builder will not make such a CRL, so the parse failure is injected."""
+
+    class Unparseable:
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        @property
+        def extensions(self):
+            raise failure
+
+    previous = Unparseable(crl.issue(issuer=iaca, this_update=T0, number=1))
+    with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=previous)
