@@ -7,7 +7,7 @@ import datetime
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
-from cryptography.x509.oid import ExtensionOID
+from cryptography.x509.oid import CRLEntryExtensionOID, ExtensionOID
 
 from . import errors, profiles
 
@@ -81,7 +81,7 @@ def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate
         extensions = previous.extensions
         entries = list(previous)
         for entry in entries:
-            entry.extensions  # noqa: B018 -- parsed here so a malformed one is refused with a code
+            _demand_revocation(entry)
     except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
         raise errors.PREVIOUS_CRL_INCOMPLETE(
             problem="has an extension that does not parse") from None
@@ -98,6 +98,22 @@ def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate
         raise errors.CRL_NUMBER_NOT_INCREASING(number=number, previous=before)
     return entries
 
+
+def _demand_revocation(entry: x509.RevokedCertificate) -> None:
+    """Refuse an entry that, copied into a complete CRL, would not mean "this serial is revoked
+    by this root": removeFromCRL means the opposite and belongs only in a delta CRL, and any
+    extension beyond a reason or an invalidity date, such as a certificate issuer, changes what
+    the entry refers to."""
+    for extension in entry.extensions:
+        if extension.oid.dotted_string not in _ENTRY_EXTENSIONS or (
+                extension.value == x509.CRLReason(x509.ReasonFlags.remove_from_crl)):
+            raise errors.PREVIOUS_CRL_INCOMPLETE(
+                problem=f"lists serial {entry.serial_number:x} with an entry this CA would not "
+                        "carry forward as a revocation")
+
+
+_ENTRY_EXTENSIONS = {CRLEntryExtensionOID.CRL_REASON.dotted_string,
+                     CRLEntryExtensionOID.INVALIDITY_DATE.dotted_string}
 
 _ISSUED_EXTENSIONS = {ExtensionOID.AUTHORITY_KEY_IDENTIFIER.dotted_string,
                       ExtensionOID.CRL_NUMBER.dotted_string}

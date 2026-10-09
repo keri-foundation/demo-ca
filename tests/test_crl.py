@@ -260,3 +260,36 @@ def test_a_carried_entry_keeps_its_extensions_and_their_criticality(iaca):
     renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=previous)
     [carried] = renewed.get_revoked_certificate_by_serial_number(123).extensions
     assert carried.value == reason and carried.critical
+
+
+def _with_entry_extension(iaca, extension):
+    cert, key = iaca
+    return (
+        x509.CertificateRevocationListBuilder().issuer_name(cert.subject)
+        .last_update(T0).next_update(T0 + DAY)
+        .add_extension(x509.CRLNumber(1), critical=False)
+        .add_revoked_certificate(
+            x509.RevokedCertificateBuilder().serial_number(123).revocation_date(T0)
+            .add_extension(extension, critical=False).build())
+        .sign(key, hashes.SHA256()))
+
+
+@pytest.mark.parametrize("extension", [
+    x509.CRLReason(x509.ReasonFlags.remove_from_crl),  # means "no longer revoked", delta-only
+    x509.CertificateIssuer([x509.DNSName("elsewhere.example")]),  # names another issuer
+])
+def test_an_entry_this_ca_could_not_have_meant_as_a_revocation_is_refused(iaca, extension,
+                                                                           raises_code):
+    """Hostile fix pass on #2: a removeFromCRL entry was copied into a complete CRL, where
+    OpenSSL then treated the certificate as not revoked."""
+    with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=2,
+                  previous=_with_entry_extension(iaca, extension))
+
+
+def test_an_entry_with_an_invalidity_date_carries_forward(iaca):
+    invalid = x509.InvalidityDate(datetime.datetime(2026, 9, 30))
+    renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2,
+                        previous=_with_entry_extension(iaca, invalid))
+    [carried] = renewed.get_revoked_certificate_by_serial_number(123).extensions
+    assert carried.value == invalid
