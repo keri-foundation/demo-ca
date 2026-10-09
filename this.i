@@ -80,9 +80,11 @@ A disposable X.509 authority for the SEDI Summit demo, and nothing more = goal:
         held only the serials passed on that call and the CLI replaced the published file, so
         renewing a CRL without repeating every earlier --revoke silently made revoked certificates
         valid again (tick 2vva). So issuance takes the CRL being replaced and copies each of its
-        entries, revocation date and entry extensions included, into the new one; a serial revoked
-        again keeps its original entry, because the first revocation date is the true one. The
-        previous CRL must name this root and verify under its key, since two IACA roots share a
+        entries, revocation date and any reason or invalidity date included, into the new one; an
+        entry carrying removeFromCRL, which means the serial is no longer revoked and belongs only
+        in a delta CRL, or any other entry extension, is refused rather than copied; a serial
+        revoked again keeps its original entry, because the first revocation date is the true one.
+        The previous CRL must name this root and verify under its key, since two IACA roots share a
         name and a foreign CRL's entries would revoke the wrong certificates. It must also be a
         complete CRL with a number below the new one, carrying no extension beyond the two this CA
         issues: a delta CRL lists only the changes since its base, and one scoped by an issuing
