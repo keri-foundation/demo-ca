@@ -197,3 +197,24 @@ def test_the_number_refusal_names_both_numbers(iaca, raises_code):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=3, previous=first)
     assert "number 3" in str(caught.value) and "already 7" in str(caught.value)
     assert "{" not in caught.value.hint
+
+
+def test_a_previous_crl_scoped_to_some_reasons_is_refused(iaca, raises_code):
+    """Hostile fix pass on #2: a CRL limited by an IssuingDistributionPoint lists only some
+    revocations, and was carried forward as if it listed all of them."""
+    scoped = x509.IssuingDistributionPoint(
+        full_name=None, relative_name=None, only_contains_user_certs=False,
+        only_contains_ca_certs=False, only_some_reasons=frozenset({x509.ReasonFlags.key_compromise}),
+        indirect_crl=False, only_contains_attribute_certs=False)
+    with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=6,
+                  previous=_signed(iaca, x509.CRLNumber(5), scoped))
+
+
+def test_a_previous_crl_with_a_malformed_extension_is_a_coded_refusal(iaca, raises_code):
+    """Hostile fix pass on #2: a truncated CRLNumber raised a bare ValueError."""
+    truncated = x509.UnrecognizedExtension(ExtensionOID.CRL_NUMBER, b"\x02")
+    previous = x509.load_der_x509_crl(
+        _signed(iaca, truncated).public_bytes(serialization.Encoding.DER))
+    with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=6, previous=previous)

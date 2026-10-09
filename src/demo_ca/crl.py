@@ -7,6 +7,7 @@ import datetime
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
+from cryptography.x509.oid import ExtensionOID
 
 from . import errors, profiles
 
@@ -67,24 +68,38 @@ def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate
     """The entries of ``previous``, once it is shown to be ``root``'s own complete CRL and
     ``number`` to come after it.
 
-    Its issuer is checked by name and by signature, since two roots of one profile share a name. A
-    delta CRL lists only the changes since its base, so carrying it forward would drop the base's
-    revocations, and one with no number has no sequence to continue.
+    Its issuer is checked by name and by signature, since two roots of one profile share a name. It
+    may carry only the extensions this module issues: anything else, a delta indicator or an
+    issuing distribution point that scopes it to some certificates or reasons, means it does not
+    list every revocation, and carrying it forward would drop the rest. One with no number has no
+    sequence to continue, and one whose extensions or entries do not parse is refused with a code.
     """
     if previous.issuer != root.subject or not previous.is_signature_valid(root.public_key()):
         raise errors.PREVIOUS_CRL_FOREIGN(found=previous.issuer.rfc4514_string(),
                                           issuer=root.subject.rfc4514_string())
-    extensions = previous.extensions
     try:
-        extensions.get_extension_for_class(x509.DeltaCRLIndicator)
-    except x509.ExtensionNotFound:
-        pass
-    else:
-        raise errors.PREVIOUS_CRL_INCOMPLETE(problem="is a delta CRL")
+        extensions = previous.extensions
+        entries = list(previous)
+        for entry in entries:
+            entry.extensions  # noqa: B018 -- parsed here so a malformed one is refused with a code
+    except ValueError:
+        raise errors.PREVIOUS_CRL_INCOMPLETE(
+            problem="has an extension that does not parse") from None
+    extra = {e.oid.dotted_string for e in extensions} - _ISSUED_EXTENSIONS
+    if extra:
+        raise errors.PREVIOUS_CRL_INCOMPLETE(
+            problem=f"carries extensions this CA never issues ({', '.join(sorted(extra))}), so it "
+                    "may not list every revocation")
     try:
         before = extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
     except x509.ExtensionNotFound:
         raise errors.PREVIOUS_CRL_INCOMPLETE(problem="carries no CRL number") from None
     if number <= before:
         raise errors.CRL_NUMBER_NOT_INCREASING(number=number, previous=before)
-    return list(previous)
+    return entries
+
+
+_ISSUED_EXTENSIONS = {ExtensionOID.AUTHORITY_KEY_IDENTIFIER.dotted_string,
+                      ExtensionOID.CRL_NUMBER.dotted_string}
+"""What ``issue`` puts on a CRL. A previous CRL with anything more was not made here as a complete
+CRL, and is not carried forward."""
