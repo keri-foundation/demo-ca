@@ -117,3 +117,44 @@ def test_a_serial_outside_rfc5280_is_a_coded_refusal(iaca, serial, raises_code):
 def test_the_largest_legal_serial_is_accepted(iaca):
     issued = crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(2 ** 159 - 1, T0)])
     assert issued.get_revoked_certificate_by_serial_number(2 ** 159 - 1) is not None
+
+
+def test_a_renewed_crl_keeps_every_revocation_the_previous_one_listed(iaca):
+    """Tick 2vva: a CRL held only the serials passed on that call, so renewing one without
+    repeating them made revoked certificates look valid again."""
+    first = crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(123, T0), (456, T0)])
+    renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=first,
+                        revoked=[(789, T0 + DAY)])
+    assert sorted(r.serial_number for r in renewed) == [123, 456, 789]
+    assert renewed.get_revoked_certificate_by_serial_number(123).revocation_date_utc == T0
+    assert renewed.is_signature_valid(iaca[0].public_key())
+
+
+def test_a_renewal_without_new_revocations_still_lists_the_old_ones(iaca):
+    first = crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(123, T0)])
+    renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=first)
+    assert [r.serial_number for r in renewed] == [123]
+
+
+def test_revoking_an_already_revoked_serial_keeps_its_original_date(iaca):
+    first = crl.issue(issuer=iaca, this_update=T0, number=1, revoked=[(123, T0)])
+    renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=first,
+                        revoked=[(123, T0 + DAY)])
+    assert [(r.serial_number, r.revocation_date_utc) for r in renewed] == [(123, T0)]
+
+
+def test_a_previous_crl_from_another_root_is_refused(iaca_key, raises_code):
+    """Two IACA roots share a name, so the previous CRL must also verify under this root's key."""
+    a = (profiles.iaca_root(key=iaca_key, not_before=T0), iaca_key)
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    b = (profiles.iaca_root(key=other_key, not_before=T0), other_key)
+    assert a[0].subject == b[0].subject
+    foreign = crl.issue(issuer=b, this_update=T0, number=1, revoked=[(123, T0)])
+    with raises_code(errors.PREVIOUS_CRL_FOREIGN):
+        crl.issue(issuer=a, this_update=T0 + DAY, number=2, previous=foreign)
+
+
+def test_a_previous_crl_under_another_name_is_refused(iaca, sdjwt_root, raises_code):
+    foreign = crl.issue(issuer=sdjwt_root, this_update=T0, number=1)
+    with raises_code(errors.PREVIOUS_CRL_FOREIGN):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=foreign)

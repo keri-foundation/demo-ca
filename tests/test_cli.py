@@ -129,6 +129,12 @@ def test_crl_with_a_revocation(capsys, env, subject_pem):
                        env / "sdjwt.pem", "--number", 8, "--this-update",
                        "2026-10-03T00:00:00+00:00", "--out", env / "root.crl")
     assert code == 0, err
+    # Tick 2vva: republishing without repeating --revoke must not unrevoke the serial.
+    renewed = x509.load_pem_x509_crl((env / "root.crl").read_bytes())
+    assert renewed.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number == 8
+    entry = renewed.get_revoked_certificate_by_serial_number(serial)
+    assert entry is not None
+    assert entry.revocation_date_utc.isoformat() == "2026-10-02T00:00:00+00:00"
 
 
 def test_certificate_output_is_never_overwritten(capsys, env):

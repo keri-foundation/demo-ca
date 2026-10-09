@@ -17,11 +17,16 @@ MAX_SERIAL = 2 ** 159
 
 
 def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
-          next_update_after: datetime.timedelta = NEXT_UPDATE_AFTER) -> x509.CertificateRevocationList:
+          next_update_after: datetime.timedelta = NEXT_UPDATE_AFTER,
+          previous: x509.CertificateRevocationList | None = None) -> x509.CertificateRevocationList:
     """A CRL from one of the roots, listing ``revoked`` as ``(serial, revocation time)`` pairs.
 
     ``number`` is the CRL number RFC 5280 §5.2.3 requires to increase; the caller owns the sequence,
     because only the caller knows which CRL it published last.
+
+    ``previous`` is the CRL this one replaces. A CRL is the whole revocation state, not a delta, so
+    every entry it listed is carried forward unchanged, and a serial it already revoked keeps its
+    original entry (this.i @4xn5yyuq). It must be this root's own CRL.
     """
     cert, key = profiles.demand_root(issuer, profile="CRL")
     profiles.demand_aware(this_update, "this_update")
@@ -32,6 +37,7 @@ def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
                                            ceiling="the issuer's remaining validity")
     next_update = this_update + next_update_after
     profiles.demand_inside(cert, this_update, next_update)
+    carried = () if previous is None else _demand_own(previous, cert)
 
     builder = (
         x509.CertificateRevocationListBuilder()
@@ -42,10 +48,24 @@ def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
                        critical=False)
         .add_extension(x509.CRLNumber(number), critical=False)
     )
+    for entry in carried:
+        builder = builder.add_revoked_certificate(entry)
+    already = {entry.serial_number for entry in carried}
     for serial, when in revoked:
         if not 0 < serial < MAX_SERIAL:
             raise errors.SERIAL_OUT_OF_RANGE(serial=serial)
         profiles.demand_aware(when, "revocation time")
+        if serial in already:
+            continue
         builder = builder.add_revoked_certificate(
             x509.RevokedCertificateBuilder().serial_number(serial).revocation_date(when).build())
     return builder.sign(key, hashes.SHA256())
+
+
+def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate) -> list:
+    """The entries of ``previous``, once it is shown to be ``root``'s: same name and signed by the
+    same key, since two roots of one profile share a name."""
+    if previous.issuer != root.subject or not previous.is_signature_valid(root.public_key()):
+        raise errors.PREVIOUS_CRL_FOREIGN(found=previous.issuer.rfc4514_string(),
+                                          issuer=root.subject.rfc4514_string())
+    return list(previous)
