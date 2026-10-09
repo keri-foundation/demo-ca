@@ -171,6 +171,26 @@ PREVIOUS_CRL_FOREIGN = ErrorCode(
          "why its signature is checked as well.",
 )
 
+PREVIOUS_CRL_INCOMPLETE = ErrorCode(
+    "e.rule.ca.crl.previous.complete.f",
+    "The CRL being replaced is not a complete, numbered CRL, so I cannot carry it forward.",
+    detail="The previous CRL {problem}.",
+    args=("problem",),
+    hint="A renewal copies every entry of the CRL it replaces (this.i @4xn5yyuq). A delta CRL "
+         "lists only the changes since its base, so copying it would drop the base's "
+         "revocations, and a CRL with no number has no sequence for the new one to continue.",
+)
+
+CRL_NUMBER_NOT_INCREASING = ErrorCode(
+    "e.state.conflict.ca.crl-number.f",
+    "That CRL number does not follow the CRL it replaces.",
+    detail="The new CRL would be number {number}, and the one it replaces is already {previous}.",
+    args=("number", "previous"),
+    hint="RFC 5280 §5.2.3: CRL numbers increase monotonically, and a verifier holding a "
+         "higher-numbered CRL may ignore a lower one, revocations and all. Use a number above "
+         "{previous}.",
+)
+
 # --- the command line ---
 
 OUTPUT_EXISTS = ErrorCode(

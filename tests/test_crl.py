@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtensionOID
 
@@ -158,3 +158,34 @@ def test_a_previous_crl_under_another_name_is_refused(iaca, sdjwt_root, raises_c
     foreign = crl.issue(issuer=sdjwt_root, this_update=T0, number=1)
     with raises_code(errors.PREVIOUS_CRL_FOREIGN):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=foreign)
+
+
+@pytest.mark.parametrize("number", [6, 7])
+def test_a_renewal_must_take_a_higher_number(iaca, number, raises_code):
+    """Hostile pass on #2: with the previous CRL in hand, a stale number went unchecked, and a
+    verifier holding the higher-numbered CRL may ignore the new one (RFC 5280 §5.2.3)."""
+    first = crl.issue(issuer=iaca, this_update=T0, number=7, revoked=[(123, T0)])
+    with raises_code(errors.CRL_NUMBER_NOT_INCREASING):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=number, previous=first)
+
+
+def _signed(iaca, *extensions):
+    cert, key = iaca
+    builder = (x509.CertificateRevocationListBuilder().issuer_name(cert.subject)
+               .last_update(T0).next_update(T0 + DAY))
+    for extension in extensions:
+        builder = builder.add_extension(extension, critical=True)
+    builder = builder.add_revoked_certificate(
+        x509.RevokedCertificateBuilder().serial_number(5).revocation_date(T0).build())
+    return builder.sign(key, hashes.SHA256())
+
+
+@pytest.mark.parametrize("extensions", [
+    (x509.CRLNumber(2), x509.DeltaCRLIndicator(1)),  # a delta lists only changes since its base
+    (),  # no CRL number, so there is no sequence to continue
+])
+def test_a_previous_crl_that_is_not_a_complete_numbered_one_is_refused(iaca, extensions,
+                                                                       raises_code):
+    """Hostile pass on #2: a root-signed delta CRL was taken as the whole revocation history."""
+    with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
+        crl.issue(issuer=iaca, this_update=T0 + DAY, number=3, previous=_signed(iaca, *extensions))

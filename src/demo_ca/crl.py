@@ -3,6 +3,7 @@ mandatory, and a point that serves nothing is a fetch every strict verifier fail
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 
 from cryptography import x509
@@ -37,7 +38,7 @@ def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
                                            ceiling="the issuer's remaining validity")
     next_update = this_update + next_update_after
     profiles.demand_inside(cert, this_update, next_update)
-    carried = () if previous is None else _demand_own(previous, cert)
+    carried = () if previous is None else _demand_own(previous, cert, number)
 
     builder = (
         x509.CertificateRevocationListBuilder()
@@ -62,10 +63,26 @@ def issue(*, issuer, this_update: datetime.datetime, number: int, revoked=(),
     return builder.sign(key, hashes.SHA256())
 
 
-def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate) -> list:
-    """The entries of ``previous``, once it is shown to be ``root``'s: same name and signed by the
-    same key, since two roots of one profile share a name."""
+def _demand_own(previous: x509.CertificateRevocationList, root: x509.Certificate,
+                number: int) -> list:
+    """The entries of ``previous``, once it is shown to be ``root``'s own complete CRL and
+    ``number`` to come after it.
+
+    Its issuer is checked by name and by signature, since two roots of one profile share a name. A
+    delta CRL lists only the changes since its base, so carrying it forward would drop the base's
+    revocations, and one with no number has no sequence to continue.
+    """
     if previous.issuer != root.subject or not previous.is_signature_valid(root.public_key()):
         raise errors.PREVIOUS_CRL_FOREIGN(found=previous.issuer.rfc4514_string(),
                                           issuer=root.subject.rfc4514_string())
+    extensions = previous.extensions
+    with contextlib.suppress(x509.ExtensionNotFound):
+        extensions.get_extension_for_class(x509.DeltaCRLIndicator)
+        raise errors.PREVIOUS_CRL_INCOMPLETE(problem="is a delta CRL")
+    try:
+        before = extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
+    except x509.ExtensionNotFound:
+        raise errors.PREVIOUS_CRL_INCOMPLETE(problem="carries no CRL number") from None
+    if number <= before:
+        raise errors.CRL_NUMBER_NOT_INCREASING(number=number, previous=before)
     return list(previous)
