@@ -83,6 +83,7 @@ def _crl(a) -> None:
     issuer = _issuer(a)
     # The CRL being replaced is read first, so its revocations carry into the new one rather than
     # vanishing from it (this.i @4xn5yyuq).
+    # Two runs at once can still each read the same CRL and the later rename wins ~66ev.
     previous = _demand_replaceable_crl(pathlib.Path(a.out), issuer[0])
     issued = crl.issue(
         issuer=issuer, this_update=this_update, number=a.number,
