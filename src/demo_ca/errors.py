@@ -164,7 +164,8 @@ CRL_NUMBER_OUT_OF_RANGE = ErrorCode(
 PREVIOUS_CRL_FOREIGN = ErrorCode(
     "e.input.multi.ca.crl.previous.f",
     "The CRL being replaced was not issued by this root.",
-    detail="The previous CRL names {found} and does not verify under the key of {issuer}.",
+    detail="The previous CRL names {found}, and it must both name {issuer} and verify under that "
+           "root's key.",
     args=("found", "issuer"),
     hint="A renewed CRL carries forward every revocation the one it replaces listed (this.i "
          "@4xn5yyuq), so that CRL must be this root's own; two IACA roots share a name, which is "

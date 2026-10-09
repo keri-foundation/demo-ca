@@ -243,3 +243,20 @@ def test_extension_parse_failures_outside_valueerror_are_coded_too(iaca, failure
     previous = Unparseable(crl.issue(issuer=iaca, this_update=T0, number=1))
     with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=previous)
+
+
+def test_a_carried_entry_keeps_its_extensions_and_their_criticality(iaca):
+    """Copilot on #2: this.i @4xn5yyuq says entry extensions carry forward unchanged."""
+    cert, key = iaca
+    reason = x509.CRLReason(x509.ReasonFlags.key_compromise)
+    previous = (
+        x509.CertificateRevocationListBuilder().issuer_name(cert.subject)
+        .last_update(T0).next_update(T0 + DAY)
+        .add_extension(x509.CRLNumber(1), critical=False)
+        .add_revoked_certificate(
+            x509.RevokedCertificateBuilder().serial_number(123).revocation_date(T0)
+            .add_extension(reason, critical=True).build())
+        .sign(key, hashes.SHA256()))
+    renewed = crl.issue(issuer=iaca, this_update=T0 + DAY, number=2, previous=previous)
+    [carried] = renewed.get_revoked_certificate_by_serial_number(123).extensions
+    assert carried.value == reason and carried.critical
