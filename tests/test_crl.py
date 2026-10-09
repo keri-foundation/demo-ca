@@ -205,7 +205,8 @@ def test_a_previous_crl_scoped_to_some_reasons_is_refused(iaca, raises_code):
     scoped = x509.IssuingDistributionPoint(
         full_name=None, relative_name=None, only_contains_user_certs=False,
         only_contains_ca_certs=False,
-        only_some_reasons=frozenset({x509.ReasonFlags.key_compromise}), indirect_crl=False, only_contains_attribute_certs=False)
+        only_some_reasons=frozenset({x509.ReasonFlags.key_compromise}), indirect_crl=False,
+        only_contains_attribute_certs=False)
     with raises_code(errors.PREVIOUS_CRL_INCOMPLETE):
         crl.issue(issuer=iaca, this_update=T0 + DAY, number=6,
                   previous=_signed(iaca, x509.CRLNumber(5), scoped))
