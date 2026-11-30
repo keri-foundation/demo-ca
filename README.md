@@ -1,10 +1,12 @@
 # demo-ca
 
-[![CI](https://github.com/bakobo/demo-ca/actions/workflows/ci.yml/badge.svg)](https://github.com/bakobo/demo-ca/actions/workflows/ci.yml)
+[![CI](https://github.com/keri-foundation/demo-ca/actions/workflows/ci.yml/badge.svg)](https://github.com/keri-foundation/demo-ca/actions/workflows/ci.yml)
 
 A disposable X.509 authority for the SEDI Summit demo (17–19 Nov 2026). It issues two roots — an ISO 18013-5 IACA and a separate SD-JWT VC issuer root — plus a document signer and an SD-JWT issuer leaf over the reissuer AID's own P-256 key, and CRLs for both roots. Every certificate's digest comes out as a KERI seal, so the reissuer can anchor it in its key history. Every name says DEMO, everything lives under `https://trust.bakobo.com/demo/`, and nothing here is for production.
 
-The why of each choice is in [`this.i`](this.i). The profiles come from R6 of the summit research (`bakobo/sedi-summit-nov26`, `docs/research/R5-R8.md`).
+> **Incubating.** demo-ca was developed at [Bakobo](https://bakobo.com) for contribution to the KERI Foundation, and is published here under Apache-2.0. It exists to give [arf-interop](https://github.com/keri-foundation/arf-interop)'s tests and demos a real X.509 authority. To contribute, see [`CONTRIBUTING.md`](CONTRIBUTING.md); to report a vulnerability, [`SECURITY.md`](SECURITY.md).
+
+The why of each choice is in [`this.i`](this.i). The profiles come from the summit's research notes.
 
 ## Fresh clone to passing tests
 
