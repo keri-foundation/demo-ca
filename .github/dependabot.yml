@@ -1,0 +1,24 @@
+# Routine version updates, monthly, with each ecosystem's bumps grouped into one pull request.
+# Security updates for packages with an advisory are separate and arrive as soon as one is
+# published; they are switched on in the repository settings, not here.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      uv:
+        patterns: ["*"]
+    # Pinned to git commits on purpose (see pyproject.toml). Moving one is a change with its own
+    # reasoning, not a routine bump, and Dependabot looks these names up on PyPI, where they are
+    # missing or are someone else's release, so it would fail the whole run.
+    ignore:
+      - dependency-name: bakobo-errors
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github_actions:
+        patterns: ["*"]
