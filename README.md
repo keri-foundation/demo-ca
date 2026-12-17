@@ -1,6 +1,7 @@
 # demo-ca
 
 [![CI](https://github.com/keri-foundation/demo-ca/actions/workflows/ci.yml/badge.svg)](https://github.com/keri-foundation/demo-ca/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/keri-foundation/demo-ca/actions/workflows/codeql.yml/badge.svg)](https://github.com/keri-foundation/demo-ca/actions/workflows/codeql.yml)
 
 A disposable X.509 authority for the SEDI Summit demo (17–19 Nov 2026). It issues two roots — an ISO 18013-5 IACA and a separate SD-JWT VC issuer root — plus a document signer and an SD-JWT issuer leaf over the reissuer AID's own P-256 key, and CRLs for both roots. Every certificate's digest comes out as a KERI seal, so the reissuer can anchor it in its key history. Every name says DEMO, everything lives under `https://trust.bakobo.com/demo/`, and nothing here is for production.
 
